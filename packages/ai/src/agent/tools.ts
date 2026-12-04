@@ -112,7 +112,7 @@ function describe(def: ToolDef, kind: 'read' | 'draft' | 'write') {
 }
 
 /** A `ToolDef.images` tool's output as the model gets it: its words as JSON, then each picture. */
-function imageOutput(output: unknown) {
+export function imageOutput(output: unknown) {
   const o = output as { result?: unknown; images?: ToolImage[] } | null;
   const images = o && typeof o === 'object' && Array.isArray(o.images) ? o.images : [];
   if (!images.length)
@@ -134,6 +134,33 @@ function imageOutput(output: unknown) {
       })),
     ],
   };
+}
+
+/**
+ * The same mapping for a saved chat's earlier turns, where the tool that answered may not be open: an output
+ * shaped as an images tool gives it (`{ result, images }`, each a picture), so a later turn shows the model the
+ * same pictures, not their base64 as JSON text, and its prompt matches the cached one. Any other output is
+ * left as the SDK's default.
+ */
+export function historyOutput({ output }: { output: unknown }) {
+  const o = output as Record<string, unknown> | null;
+  const pictured =
+    !!o &&
+    typeof o === 'object' &&
+    !Array.isArray(o) &&
+    Object.keys(o).every((k) => k === 'result' || k === 'images') &&
+    Array.isArray(o.images) &&
+    o.images.length > 0 &&
+    (o.images as unknown[]).every(
+      (i) =>
+        !!i &&
+        typeof (i as ToolImage).data === 'string' &&
+        /^image\//.test(String((i as ToolImage).media_type)),
+    );
+  if (pictured) return imageOutput(output);
+  return typeof output === 'string'
+    ? { type: 'text' as const, value: output }
+    : { type: 'json' as const, value: (output ?? null) as never };
 }
 
 /** Opens every source at once; one that fails is counted and left out. */

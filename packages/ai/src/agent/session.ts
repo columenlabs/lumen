@@ -110,7 +110,7 @@ import {
   threadOf,
   turnKeys,
 } from './tasks';
-import { openAiTools } from './tools';
+import { historyOutput, openAiTools } from './tools';
 import { UsageMeter } from './usage';
 
 /**
@@ -862,7 +862,17 @@ export abstract class LumenSession {
       c?.upto ?? 0,
     );
     const ui = rows.map((r) => JSON.parse(r.json) as UIMessage);
-    const out = await convertToModelMessages(ui, { ignoreIncompleteToolCalls: true });
+    // Every tool the saved turns called maps its output as the turn itself did (historyOutput): with no tools
+    // given, the SDK sends a tool's pictures to the model again as base64 JSON text on every later turn.
+    const names = new Set(
+      ui.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type.startsWith('tool-') ? [p.type.slice(5)] : [])),
+      ),
+    );
+    const tools = Object.fromEntries(
+      [...names].map((n) => [n, { toModelOutput: historyOutput }]),
+    ) as unknown as ToolSet;
+    const out = await convertToModelMessages(ui, { ignoreIncompleteToolCalls: true, tools });
     return c
       ? [
           {
