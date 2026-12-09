@@ -27,6 +27,9 @@ import {
 import {
   ASSISTANT_IMAGES_MAX,
   ASSISTANT_IMAGE_CHARS,
+  ASSISTANT_IMAGE_MARKS_LEAD,
+  ASSISTANT_IMAGE_MARKS_MAX,
+  ASSISTANT_IMAGE_MARK_NOTE_MAX,
   ASSISTANT_IMAGE_NAME_MAX,
   ASSISTANT_IMAGE_TYPES,
   ASSISTANT_QUOTE_MAX,
@@ -476,10 +479,52 @@ export function imagesLeftOut(images: unknown): string {
   return `(Not attached, too many or too large for one message: ${names.join(', ')}. Tell the person to send ${left.length === 1 ? 'it' : 'them'} in another message.)`;
 }
 
+/**
+ * The areas the person marked on the images that go with a message (`AssistantImage.marks`), as one
+ * text part: each image by its place and name, each mark by its number (drawn on the image), its box
+ * or outline in the image's pixels and the person's note. '' when no kept image has marks.
+ */
+export function imageMarksText(images: unknown): string {
+  if (!Array.isArray(images)) return '';
+  const kept = new Set(sortImages(images).keptAt);
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
+  const lines: string[] = [];
+  let place = 0;
+  (images as Partial<AssistantImage>[]).forEach((img, i) => {
+    if (!kept.has(i)) return;
+    place += 1;
+    if (!Array.isArray(img?.marks) || !img.marks.length) return;
+    const name =
+      typeof img.name === 'string' && img.name.trim()
+        ? ` "${img.name.trim().slice(0, ASSISTANT_IMAGE_NAME_MAX)}"`
+        : '';
+    const marks = img.marks.slice(0, ASSISTANT_IMAGE_MARKS_MAX).flatMap((m) => {
+      const box = Array.isArray(m?.box) ? m.box.map(num) : [];
+      if (box.length !== 4 || box.some((v) => v === null) || typeof m.n !== 'number') return [];
+      const pts = Array.isArray(m.pts)
+        ? m.pts
+            .map((p) => (Array.isArray(p) ? p.map(num) : []))
+            .filter((p) => p.length === 2 && !p.includes(null))
+        : [];
+      const note =
+        typeof m.note === 'string' ? m.note.trim().slice(0, ASSISTANT_IMAGE_MARK_NOTE_MAX) : '';
+      const shape =
+        pts.length >= 3
+          ? `outline ${pts.map((p) => `(${p.join(',')})`).join(' ')}`
+          : `box x ${box[0]}, y ${box[1]}, ${box[2]} × ${box[3]}`;
+      return [`  ${Math.round(m.n)}: ${shape}${note ? ` — ${note}` : ' — no note'}`];
+    });
+    if (marks.length) lines.push(`Image ${place}${name}:`, ...marks);
+  });
+  if (!lines.length) return '';
+  return `${ASSISTANT_IMAGE_MARKS_LEAD} the person drew on the images; each number is drawn beside its area, positions in the image's pixels:\n${lines.join('\n')})`;
+}
+
 function sortImages(images: unknown) {
   const kept: { type: 'file'; mediaType: string; url: string; filename?: string }[] = [];
+  const keptAt: number[] = [];
   const left: { name?: string; at: number }[] = [];
-  if (!Array.isArray(images)) return { kept, left };
+  if (!Array.isArray(images)) return { kept, left, keptAt };
   let chars = 0;
   (images as Partial<AssistantImage>[]).forEach((i, n) => {
     const type = ASSISTANT_IMAGE_TYPES.find((t) => t === i?.media_type);
@@ -490,6 +535,7 @@ function sortImages(images: unknown) {
       return;
     }
     chars += i.data.length;
+    keptAt.push(n);
     kept.push({
       type: 'file',
       mediaType: type,
@@ -497,7 +543,7 @@ function sortImages(images: unknown) {
       ...(name ? { filename: name } : {}),
     });
   });
-  return { kept, left };
+  return { kept, left, keptAt };
 }
 
 /** Where an answer's events go: the app's route, over RPC. */
@@ -952,6 +998,7 @@ export abstract class LumenAgent<Env = unknown> extends Think<Env> {
     const { images: _images, ...asked } = input;
     const pictures = imageParts(input.images);
     const leftOut = imagesLeftOut(input.images);
+    const marked = imageMarksText(input.images);
     this.#input = {
       ...asked,
       ...(map ? { screen: map } : {}),
@@ -969,6 +1016,7 @@ export abstract class LumenAgent<Env = unknown> extends Think<Env> {
             { type: 'text', text: input.message },
             ...pictures,
             ...(leftOut ? [{ type: 'text' as const, text: `\n\n${leftOut}` }] : []),
+            ...(marked ? [{ type: 'text' as const, text: marked }] : []),
           ],
           metadata: meta,
         },
