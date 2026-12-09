@@ -34,6 +34,7 @@ import {
   stepLineText,
 } from '@columenlabs/lumen-ui-types/assistant';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import imageCompression from 'browser-image-compression';
 import {
   ArrowUpIcon,
   CheckCheckIcon,
@@ -2440,10 +2441,28 @@ function QuoteLine({ quote, onRemove }: { quote: AssistantQuote; onRemove?: () =
 
 /** The longest edge an image is sent at (what the models read best; larger only costs more). */
 const IMAGE_EDGE = 1568;
+/**
+ * The most base64 one image may take: its share of a message's images (`ASSISTANT_IMAGE_CHARS` over
+ * `ASSISTANT_IMAGES_MAX`), so any `ASSISTANT_IMAGES_MAX` images always go together.
+ */
+export const ASSISTANT_IMAGE_SHARE = Math.floor(ASSISTANT_IMAGE_CHARS / ASSISTANT_IMAGES_MAX);
+
+const base64Of = (blob: Blob) =>
+  new Promise<string>((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const url = String(r.result);
+      ok(url.slice(url.indexOf(',') + 1));
+    };
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(blob);
+  });
 
 /**
- * A pasted, dropped or picked image, ready to send: scaled to `IMAGE_EDGE` on a canvas and saved as JPEG
- * (PNG when it has few pixels to lose), as base64. `null` when the browser cannot read it.
+ * A pasted, dropped or picked image, ready to send: scaled to `IMAGE_EDGE` on a canvas (white under
+ * any transparency) and kept as PNG when that is small, else as JPEG, made smaller by
+ * browser-image-compression until it fits `ASSISTANT_IMAGE_SHARE`, as base64. `null` when the browser
+ * cannot read it or it cannot be made to fit.
  */
 export async function readAssistantImage(
   file: File,
@@ -2461,11 +2480,30 @@ export async function readAssistantImage(
     g.fillRect(0, 0, canvas.width, canvas.height);
     g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     bmp.close();
-    const png = canvas.toDataURL('image/png');
-    const url = png.length < 400_000 ? png : canvas.toDataURL('image/jpeg', 0.85);
-    const [head, data] = url.split(',');
-    const media_type = head?.includes('png') ? 'image/png' : 'image/jpeg';
     const named = (name ?? file.name ?? '').trim().slice(0, ASSISTANT_IMAGE_NAME_MAX);
+    const png = canvas.toDataURL('image/png');
+    const pngData = png.slice(png.indexOf(',') + 1);
+    let media_type: AssistantImage['media_type'] = 'image/png';
+    let data = pngData;
+    if (png.length >= 400_000 || pngData.length > ASSISTANT_IMAGE_SHARE) {
+      const jpeg = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/jpeg', 0.85));
+      if (!jpeg) return null;
+      media_type = 'image/jpeg';
+      // base64 is 4 characters for every 3 bytes.
+      const maxBytes = Math.floor((ASSISTANT_IMAGE_SHARE * 3) / 4);
+      const fitted =
+        jpeg.size <= maxBytes
+          ? jpeg
+          : await imageCompression(new File([jpeg], 'image.jpg', { type: 'image/jpeg' }), {
+              maxSizeMB: maxBytes / (1024 * 1024),
+              maxWidthOrHeight: IMAGE_EDGE,
+              fileType: 'image/jpeg',
+              initialQuality: 0.85,
+              useWebWorker: false,
+            });
+      data = await base64Of(fitted);
+      if (data.length > ASSISTANT_IMAGE_SHARE) return null;
+    }
     return data ? { media_type, data, ...(named ? { name: named } : {}) } : null;
   } catch {
     return null;
@@ -2636,7 +2674,11 @@ export function LumenComposer({
             next.length >= ASSISTANT_IMAGES_MAX ||
             chars + img.data.length > ASSISTANT_IMAGE_CHARS
           ) {
-            lumenToast.error(`Up to ${ASSISTANT_IMAGES_MAX} images go with one message.`);
+            lumenToast.error(
+              next.length >= ASSISTANT_IMAGES_MAX
+                ? `Up to ${ASSISTANT_IMAGES_MAX} images go with one message.`
+                : 'These images are too large to send together. Remove one to add another.',
+            );
             break;
           }
           next.push(img);
