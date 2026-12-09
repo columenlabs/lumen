@@ -1,5 +1,288 @@
 [
   {
+    "tag": "v0.1.412",
+    "date": "2026-12-04T04:54:43Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "Later chat turns show a tool's pictures as pictures",
+        "body": "In `@columenlabs/lumen-ai`, an `AgentSession` chat now sends an images tool's saved output to the model as image parts on every later turn, not as base64 JSON text."
+      },
+      {
+        "kinds": [
+          "performance"
+        ],
+        "title": "Follow-up turns keep context small and the prompt cache warm",
+        "body": "In `AgentSession`, a follow-up after two frame looks no longer grows from 43k to 222k tokens of context, and cache reads no longer fall to 63–75%."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Only images-tool outputs are remapped",
+        "body": "In `@columenlabs/lumen-ai`, `historyOutput` maps a saved output as words then image parts only when it is exactly `{ result, images }`, with each image having a `media_type` starting `image/` and string `data`, so every other tool output keeps its default text or JSON form."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.411",
+    "date": "2026-11-26T08:05:01Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "Full-screen tool layout without a sidebar",
+        "body": "In `@columenlabs/lumen-ui`, pass `sidebar={false}` to `LumenShell` (default `true`) to drop the sidebar, so the `brand` leads each page header and the profile menu ends it, which suits editors and canvases."
+      },
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "Page-owned tabs beside the assistant",
+        "body": "From `@columenlabs/lumen-ui`, render `LumenPanelTab` in a page to add your own tab (for example a file's Details) to the docked assistant panel, and call `openPanelTab(value)` to switch to it."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Compact app switcher for page headers",
+        "body": "`LumenAppSwitcher` now has an `InHeader` form that fits the compact header used when `LumenShell` has `sidebar={false}`, and the sidebar form is unchanged."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.410",
+    "date": "2026-11-26T06:06:36Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "`LumenPlayer` `fill` keeps the picture's shape",
+        "body": "In `@columenlabs/lumen-ui`, `LumenPlayer` with `fill` now draws its frame at the file's own shape instead of stretching a black box to the parent, so you can drop it into a stage without letterboxing."
+      },
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "`aspect` prop for `LumenPlayer`",
+        "body": "The new optional `aspect` prop on `LumenPlayer` sets the frame's shape until the file loads and reports its real size, so a filled player doesn't jump when the media arrives."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Default folder icon in `LumenExplorer`",
+        "body": "In `@columenlabs/lumen-ui`, a `LumenExplorer` folder row with no icon now shows an amber folder icon, so folders are easy to tell apart without setting one yourself."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.409",
+    "date": "2026-11-26T03:52:30Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "Images now use only an API key",
+        "body": "In `@columenlabs/lumen-ai`, `assistant.image` no longer tries a plan sign-in, which could never make an image, so image requests go straight to the person's own provider API key."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "`image()` leaves your other sign-in rules alone",
+        "body": "`image()` asks `paying` for the person's own API key only, setting the provider's `ways` entry to `['key']` and keeping every other rule as your app set it, and billing and the monthly cap in Settings ▸ Model providers work as before."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "The failing plan route is gone",
+        "body": "`planImage`, the plan-based image path, is removed from `@columenlabs/lumen-ai`, so there is no longer a code path that can only fail."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.408",
+    "date": "2026-11-26T03:28:12Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "LumenPlayer can fill its parent's height",
+        "body": "In `@columenlabs/lumen-ui`, the new `fill` prop on `LumenPlayer` makes the player take its parent's height, shrinking the picture to fit and keeping the controls in view, so it now works inside a fixed-height page stage."
+      },
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "LumenAssistant can hand you the images people add",
+        "body": "In `@columenlabs/lumen-ui`, the new `onImages(files)` prop on `LumenAssistant` receives each image a person pastes, drops or picks before it is scaled for sending, so an app can keep its own copy (for example in a media library) while the image still goes with the message."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.407",
+    "date": "2026-11-25T21:33:20Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "A phone `LumenDrawer` now closes on the first Esc",
+        "body": "In `@columenlabs/lumen-ui`, the bottom sheet that `LumenDrawer` renders on a phone now focuses the sheet itself when it opens instead of its first control, so one Esc press closes it and no stray tooltip appears."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.406",
+    "date": "2026-11-25T21:10:08Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "Settings groups fold",
+        "body": "In `LumenSettings` from @columenlabs/lumen-ui, a section followed by `sub: true` sections now becomes a folding group in the nav, and apps keep their existing `sub: true` config with no API change."
+      },
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "Chevron apart from the name",
+        "body": "In the `LumenSettings` nav, a parent's name still opens its own section, while a chevron at the right of the row only folds or unfolds the group."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Groups unfold when you need them",
+        "body": "`LumenSettings` groups start folded, but the group holding the open section unfolds itself (from a click, the `?settings=` URL param or the assistant), and searching unfolds every group."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Folded groups still show problems",
+        "body": "A folded parent row in `LumenSettings` shows a problem dot when any of its sections failed, or else when any are not tested, so you can spot trouble without unfolding."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.405",
+    "date": "2026-11-25T20:05:09Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "Chat names work without a shared app key",
+        "body": "In @columenlabs/lumen-ai, `Assistant.nameChat` now names a chat on the paying person's own key when the app has no shared key, so new chats no longer keep their first message as the name."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "The app's key still goes first",
+        "body": "`Assistant.nameChat` still tries the app's key (`payer: 'app'`) first and only falls back to whoever pays the chat when that throws `not_connected` or `app_cap`."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "The fallback is cheap and time-limited",
+        "body": "The naming call on the person's key costs a fraction of a cent and shares the existing 8 s limit, so there is nothing new to configure."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.404",
+    "date": "2026-11-25T19:54:53Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "The newest chat action wins",
+        "body": "In `useAssistantChat` from `@columenlabs/lumen-ui`, a slow chat read or a cut stream from an earlier `open` no longer lands after a later `open` or `reset`, so a chat you cleared or switched away from stays gone."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "`open` follows a running answer",
+        "body": "When you call `open` in `useAssistantChat` on a chat whose `ChatView.running` is true, the panel now follows the server's copy live until the answer ends and shows busy, so Stop and Steer work as they do on a sent message."
+      },
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "`reset` clears busy and Loading itself",
+        "body": "In `useAssistantChat`, calling `reset` now sets busy and Loading off immediately and no longer appends a stray \"stopped\" line to the emptied panel, while the answer keeps running on the server."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.403",
+    "date": "2026-11-25T19:51:53Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "LumenExplorer shows loading rows while data loads",
+        "body": "In `@columenlabs/lumen-ui`, `LumenExplorer` now reads `useLumenLoading()`, so inside a loading `LumenLoading` it draws `LoadingBar` rows instead of the tree."
+      },
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "Keep the skeleton row count between loads",
+        "body": "The new optional `id` prop on `LumenExplorer` names the list so its skeleton remembers the row count it last showed, and falls back to three rows when you leave it out."
+      },
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "No more stale rows when switching views",
+        "body": "If an app swaps one `LumenExplorer` tree between two views, wrap it in `LumenLoading` and give each view its own `id` so the old view's rows no longer appear while the new one is still reading."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.402",
+    "date": "2026-11-25T19:20:21Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "Models declare their default effort",
+        "body": "In `@columenlabs/lumen-ai`, `ModelDef` has a new optional `defaultEffort` field holding the effort level the provider runs that model at when no effort is sent, so you can read it instead of hard-coding it."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Assistant model rows carry the default effort",
+        "body": "From `@columenlabs/lumen-ui-types`, `AssistantModelRow` has a new optional `default_effort` field, so a Settings screen can show a model's default without extra lookups. It is additive, and existing rows still type-check."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "The effort picker marks the default",
+        "body": "In the Settings ▸ Models effort picker, the provider's default level now shows **Default** on the right, and the \"Model default\" choice shows which level it maps to."
+      }
+    ]
+  },
+  {
     "tag": "v0.1.401",
     "date": "2026-11-25T19:17:01Z",
     "takeaways": [

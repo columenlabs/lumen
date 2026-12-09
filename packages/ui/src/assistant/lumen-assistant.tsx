@@ -2636,7 +2636,11 @@ export function LumenComposer({
             next.length >= ASSISTANT_IMAGES_MAX ||
             chars + img.data.length > ASSISTANT_IMAGE_CHARS
           ) {
-            lumenToast.error(`Up to ${ASSISTANT_IMAGES_MAX} images go with one message.`);
+            lumenToast.error(
+              next.length >= ASSISTANT_IMAGES_MAX
+                ? `Up to ${ASSISTANT_IMAGES_MAX} images go with one message.`
+                : 'These images are too large to send together. Remove one to add another.',
+            );
             break;
           }
           next.push(img);
