@@ -116,7 +116,8 @@ export interface AssistantChatState {
   stop: () => void;
   /**
    * Shows a saved chat. An answer still running in it is followed live (busy; Stop and Steer work) until
-   * it ends. A read that lands after a newer message, `open` or `reset` changes nothing.
+   * it ends. A read that lands after a newer message, `open` or `reset` changes nothing. Opening the
+   * chat already on screen keeps its queued messages, and does nothing while its own answer streams.
    */
   open: (id: string) => Promise<void>;
   /**
@@ -772,11 +773,17 @@ export function useAssistantChat(client: AssistantAdapter): AssistantChatState {
 
   const open = useCallback(
     async (id: string) => {
+      const same = idRef.current === id;
+      // The chat on screen read again while its own answer runs (a queued message just went as the last
+      // one ended): that answer's stream brings it up to date, so the read changes nothing and never
+      // cuts the message being sent.
+      if (same && abort.current) return;
       abort.current?.abort();
       abort.current = null;
       const g = ++gen.current;
       setBusy(false);
-      setQueue([]);
+      // Messages queued for this chat stay queued when it is read again; another chat starts with none.
+      if (!same) setQueue([]);
       // Reading the chat that is on screen again (a task ended, a change was kept) swaps its items in
       // place: the list stays, so the person's place in it stays. Only another chat shows Loading.
       if (idRef.current !== id) {
