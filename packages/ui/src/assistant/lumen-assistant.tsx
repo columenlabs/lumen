@@ -124,6 +124,7 @@ import { ChatImage } from './chat-image';
 import type { AssistantAdapter } from './client';
 import { chatMarkdown, chatTurns, copyMarkdown, turnMarkdown } from './copy';
 import { ImageCard, ImagePending, toolIs } from './image-card';
+import { MarkableImage } from './image-markup';
 import { ReplyToSelection } from './reply-selection';
 import {
   type AssistantSource,
@@ -2947,21 +2948,13 @@ export function LumenComposer({
       {images.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Images going with your message">
           {images.map((img, i) => (
-            <span key={`${i}:${img.data.length}`} className="relative">
-              <img
-                src={imageUrl(img)}
-                alt={`Pasted ${i + 1}`}
-                className="size-12 rounded-md border object-cover"
-              />
-              <button
-                type="button"
-                aria-label={`Remove image ${i + 1}`}
-                className="absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full border bg-background text-muted-foreground hover:text-foreground"
-                onClick={() => setImages((p) => p.filter((_, j) => j !== i))}
-              >
-                <XIcon className="size-3" />
-              </button>
-            </span>
+            <MarkableImage
+              key={`${i}:${img.data.length}`}
+              image={img}
+              index={i}
+              onChange={(next) => setImages((p) => p.map((x, j) => (j === i ? next : x)))}
+              onRemove={() => setImages((p) => p.filter((_, j) => j !== i))}
+            />
           ))}
         </div>
       )}

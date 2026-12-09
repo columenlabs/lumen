@@ -17,7 +17,11 @@ import type {
   StepItem,
   UsagePart,
 } from '@columenlabs/lumen-ui-types/assistant';
-import { CHOICES_MAX, STEP_APPLY_MAX } from '@columenlabs/lumen-ui-types/assistant';
+import {
+  ASSISTANT_IMAGE_MARKS_LEAD,
+  CHOICES_MAX,
+  STEP_APPLY_MAX,
+} from '@columenlabs/lumen-ui-types/assistant';
 import { rowCount } from '../assistant/tools';
 import { webStep } from '../assistant/web';
 import type { AgentCard } from './agent';
@@ -534,6 +538,7 @@ export function itemsOf(
         .filter((p) => p.type === 'text')
         .slice(meta.quote ? 1 : 0)
         .map((p) => String(p.text ?? ''))
+        .filter((t) => !t.startsWith(ASSISTANT_IMAGE_MARKS_LEAD))
         .join('');
       const files = m.parts.filter(
         (p) => p.type === 'file' && typeof p.url === 'string' && p.url.startsWith('data:image/'),

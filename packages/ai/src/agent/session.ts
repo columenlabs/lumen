@@ -59,6 +59,7 @@ import {
   cardOf,
   cardResult,
   chatUsage,
+  imageMarksText,
   imageParts,
   imagesLeftOut,
   leadAt,
@@ -1093,6 +1094,7 @@ export abstract class LumenSession {
     const { images: _images, ...asked } = input;
     const pictures = imageParts(input.images);
     const leftOut = imagesLeftOut(input.images);
+    const marked = imageMarksText(input.images);
     this.#append({
       id: userId,
       role: 'user',
@@ -1101,6 +1103,7 @@ export abstract class LumenSession {
         { type: 'text', text: input.message },
         ...pictures,
         ...(leftOut ? [{ type: 'text' as const, text: `\n\n${leftOut}` }] : []),
+        ...(marked ? [{ type: 'text' as const, text: marked }] : []),
       ],
       metadata: meta,
     } as UIMessage);

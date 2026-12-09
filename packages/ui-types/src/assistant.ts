@@ -452,7 +452,26 @@ export interface AssistantImage {
   data: string;
   /** What the person calls it (a file's name, "Pasted image", a close-up's pick): copied chats list it. */
   name?: string;
+  /**
+   * Areas the person marked on it (`ImageMarkup`), each numbered and drawn on `data`: the model reads
+   * them as text beside the image (lumen-ai `imageMarksText`).
+   */
+  marks?: AssistantImageMark[];
 }
+/** One marked area of an image: its number as drawn, where it is in the image's pixels, and the person's note. */
+export interface AssistantImageMark {
+  n: number;
+  /** x, y, width, height in the image's own pixels. */
+  box: [number, number, number, number];
+  /** An outline's corners, in the image's pixels; a box has none. */
+  pts?: [number, number][];
+  note: string;
+}
+/** The most marks one image keeps, and the longest note. */
+export const ASSISTANT_IMAGE_MARKS_MAX = 20;
+export const ASSISTANT_IMAGE_MARK_NOTE_MAX = 500;
+/** How the marks text a message carries for the model begins; chat panels leave that part out. */
+export const ASSISTANT_IMAGE_MARKS_LEAD = '\n\n(Marked areas';
 /** The longest image name kept. */
 export const ASSISTANT_IMAGE_NAME_MAX = 120;
 /** Attachment names as a copied chat lists them: each name, else "image N". */

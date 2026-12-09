@@ -3,6 +3,7 @@
 // `@columenlabs/lumen-ui-types/assistant`.
 export { type AssistantAdapter, assistantClient } from './client';
 export { ChatImage } from './chat-image';
+export { ImageMarkup, MarkableImage, unmarkedImage } from './image-markup';
 export {
   type AssistantCommand,
   type AssistantMode,

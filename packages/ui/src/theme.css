@@ -1,3 +1,5 @@
+/* Image marking (assistant ImageMarkup, @annotorious/react): its drawing layer's own styles. */
+@import "@annotorious/react/annotorious-react.css";
 /* One theme for every app: Manrope + JetBrains Mono, the Authority palette,
    compact density and the shell's frame spacing. Only the accent changes by app (`data-app` on
    <html>, set by LumenShell): a product sets `--primary` per app in its own CSS (the product's
