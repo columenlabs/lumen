@@ -7,7 +7,7 @@ import * as React from 'react';
 import { useOverlayOpen } from '../hooks/use-back-close';
 import { useKeyboardFit } from '../hooks/use-keyboard-fit';
 import { useDevice } from '../hooks/use-device';
-import { escapeToPicker } from './overlay-guard';
+import { escapeToPicker, keepForForeign } from './overlay-guard';
 
 /** Closes the sheet from inside it (the grab handle's swipe). */
 const SheetCloseContext = React.createContext<() => void>(() => undefined);
@@ -165,11 +165,11 @@ function SheetContent({
         onEscapeKeyDown={escapeToPicker(props.onEscapeKeyDown)}
         style={style}
         // A click or focus in the docked the assistant panel leaves the sheet open, so the person can ask
-        // about what it shows (LumenShell).
-        onInteractOutside={(e) => {
+        // about what it shows (LumenShell), and so does one in a layer another script put on the page.
+        onInteractOutside={keepForForeign((e) => {
           if ((e.target as Element | null)?.closest?.('[data-assistant-docked]')) e.preventDefault();
           props.onInteractOutside?.(e);
-        }}
+        })}
       >
         {card && <SheetGrab />}
         {children}

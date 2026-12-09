@@ -1001,3 +1001,13 @@ body[data-spotlight="nav"] [data-spotlit] {
   transform: none !important;
   transition: none !important;
 }
+
+/* An open modal (Dialog, Sheet, AlertDialog) makes the page inert with pointer-events: none on the
+   body, and a layer another script adds to the page (a password manager's save prompt) inherits it:
+   its buttons could not be clicked and the click fell through to the overlay, which closed the
+   modal. A top-level element that neither is nor holds a kit part is not the app's, so it keeps
+   its own pointer events (overlay-guard.ts `inForeignLayer` keeps the modal open for it). */
+body[style*="pointer-events: none"]:has(> [role="dialog"], > [role="alertdialog"])
+  > :not([data-slot], :has([data-slot]), script, style, template) {
+  pointer-events: auto;
+}

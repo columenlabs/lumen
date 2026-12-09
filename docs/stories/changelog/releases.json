@@ -1,5 +1,59 @@
 [
   {
+    "tag": "v0.1.414",
+    "date": "2026-12-09T19:27:30Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "Queued assistant messages survive a re-read of the open chat",
+        "body": "In `@columenlabs/lumen-ui`, calling `useAssistantChat().open(id)` with the id of the chat already on screen no longer empties the queue, so every message queued after the one just sent is still sent."
+      },
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "Re-reading a streaming chat is now a no-op",
+        "body": "`useAssistantChat().open(id)` on the chat on screen does nothing while that chat's own answer is streaming, so an app can call it in the render where the answer ends without disturbing the run."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Switching chats still starts clean",
+        "body": "`open(id)` with a different chat id, and starting a New chat, still begin with an empty queue, so queued messages never carry over into another conversation."
+      }
+    ]
+  },
+  {
+    "tag": "v0.1.413",
+    "date": "2026-12-09T19:19:56Z",
+    "takeaways": [
+      {
+        "kinds": [
+          "fix"
+        ],
+        "title": "Any 4 images now go with one message",
+        "body": "In `LumenComposer` from `@columenlabs/lumen-ui/assistant`, detailed photos no longer stop at 3, because each image is now fitted to its own share of the size budget, so you can attach the full 4 images the composer promises."
+      },
+      {
+        "kinds": [
+          "feature"
+        ],
+        "title": "A per-image size share",
+        "body": "`@columenlabs/lumen-ui/assistant` now exports `ASSISTANT_IMAGE_SHARE` (`ASSISTANT_IMAGE_CHARS / ASSISTANT_IMAGES_MAX`, 350K characters), so you can size or check your own image handling against the same per-image limit the composer uses."
+      },
+      {
+        "kinds": [
+          "improvement"
+        ],
+        "title": "Error messages name the limit that was hit",
+        "body": "`LumenComposer` now says \"Up to 4 images go with one message.\" when you hit the count limit, and \"These images are too large to send together. Remove one to add another.\" when the combined size is too large."
+      }
+    ]
+  },
+  {
     "tag": "v0.1.412",
     "date": "2026-12-04T04:54:43Z",
     "takeaways": [

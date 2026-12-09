@@ -17,3 +17,40 @@ export function escapeToPicker(own?: (e: KeyboardEvent) => void) {
     own?.(e);
   };
 }
+
+// A layer another script puts on the page (a password manager's save prompt, a grammar checker, a
+// support chat) is not the app's. Every element the kit draws carries `data-slot`, so a top-level
+// element of the page that neither is nor holds one belongs to someone else. While a modal overlay is
+// open, theme.css keeps such a layer clickable, and a click or focus in it is not "outside" the
+// overlay: closing it never closes ours.
+
+/** Whether `target` sits in a layer the app did not draw (see above). */
+export function inForeignLayer(target: EventTarget | null): boolean {
+  let node = target instanceof Node ? target : null;
+  // Out of shadow roots to their hosts, then up to the page's top-level element.
+  while (node) {
+    const root = node.getRootNode();
+    if (root instanceof ShadowRoot) {
+      node = root.host;
+      continue;
+    }
+    const parent = node.parentNode;
+    if (!parent || parent === document.body || parent === document.documentElement) break;
+    node = parent;
+  }
+  if (!(node instanceof Element) || node === document.body || node === document.documentElement) {
+    return false;
+  }
+  return !node.matches('[data-slot]') && !node.querySelector('[data-slot]');
+}
+
+/** The overlay's `onInteractOutside`: ignores a click or focus in a foreign layer, else runs the caller's. */
+export function keepForForeign<E extends Event>(own?: (e: E) => void) {
+  return (e: E) => {
+    if (inForeignLayer(e.target)) {
+      e.preventDefault();
+      return;
+    }
+    own?.(e);
+  };
+}

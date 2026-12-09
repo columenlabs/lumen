@@ -6,7 +6,7 @@ import { Button } from './button';
 import { XIcon } from 'lucide-react';
 import { useOverlayOpen } from '../hooks/use-back-close';
 import { usePhoneScreen } from '../hooks/use-keyboard-fit';
-import { escapeToPicker } from './overlay-guard';
+import { escapeToPicker, keepForForeign } from './overlay-guard';
 
 function Dialog({
   open: given,
@@ -69,6 +69,8 @@ function DialogContent({
         )}
         {...props}
         onEscapeKeyDown={escapeToPicker(props.onEscapeKeyDown)}
+        // A click in a layer another script put on the page (a password manager's prompt) keeps it open.
+        onInteractOutside={keepForForeign(props.onInteractOutside)}
         style={style}
       >
         {children}

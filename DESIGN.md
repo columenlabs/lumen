@@ -37,6 +37,7 @@ Every sheet, drawer, dialog, picker and menu can be closed the obvious way, on a
 - **Swipe down.** The grab handle at a bottom sheet's top drags it down; a pull past 80 px or a flick closes it, a shorter one springs back. The handle comes with the sheet; never add one by hand.
 - **Esc and back.** Esc closes the top overlay. On a phone the back button or gesture closes it too and leaves the page where it was (`useBackClose`); closing any other way pops that history entry again, unless a link inside already moved on.
 - **Safe areas.** Bottom sheets pad the home indicator, side sheets and full-screen dialogs the notch.
+- **Other scripts' layers stay usable.** A layer another script puts on the page (a password manager's save prompt, a grammar checker) stays clickable while a modal is open, and closing it never closes the modal: a top-level element with no kit part in it is not the app's (`inForeignLayer` in `ui/overlay-guard.ts`, theme.css). Never special-case one product.
 - **Titles stop short of the ×.** A header's title truncates on one line before the close button (`SheetHeader`, `DialogHeader` reserve its room); a header's own actions sit left of it, never under it.
 
 ## Signals: warnings and errors as data
