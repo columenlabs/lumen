@@ -84,6 +84,17 @@ export function useVoiceInput({ value, onChange, lang }: VoiceInputOptions) {
   const wrote = useRef(new Set<string>());
 
   const stop = useCallback(() => rec.current?.stop(), []);
+  // Ends listening at once and drops any words still being heard (the box was sent): nothing more
+  // is written into it, unlike `stop`, which still settles the last words.
+  const cancel = useCallback(() => {
+    const r = rec.current;
+    if (!r) return;
+    r.onresult = null;
+    r.onerror = null;
+    rec.current = null;
+    setListening(false);
+    r.abort();
+  }, []);
   // Leaving the page (or the box) ends listening, so the mic is never left on.
   useEffect(() => () => rec.current?.abort(), []);
 
@@ -118,6 +129,7 @@ export function useVoiceInput({ value, onChange, lang }: VoiceInputOptions) {
       if (message) lumenToast.error(message, { id: 'lumen-voice' });
     };
     r.onend = () => {
+      if (rec.current !== r) return;
       rec.current = null;
       setListening(false);
     };
@@ -132,7 +144,7 @@ export function useVoiceInput({ value, onChange, lang }: VoiceInputOptions) {
   }, [lang]);
 
   const toggle = useCallback(() => (rec.current ? stop() : start()), [start, stop]);
-  return { supported, listening, start, stop, toggle };
+  return { supported, listening, start, stop, cancel, toggle };
 }
 
 const noop = () => () => {};
@@ -142,6 +154,11 @@ export type VoiceButtonProps = VoiceInputOptions & {
   size?: 'icon-xs' | 'icon-sm' | 'icon';
   disabled?: boolean;
   className?: string;
+  /**
+   * A number the box bumps each time it sends. A change ends listening and drops any words still
+   * being heard, so the mic never keeps writing into an empty box after a send.
+   */
+  sendCount?: number;
 };
 
 /**
@@ -153,12 +170,20 @@ export function VoiceButton({
   size = 'icon-sm',
   disabled,
   className,
+  sendCount,
   ...options
 }: VoiceButtonProps) {
-  const { supported, listening, toggle, stop } = useVoiceInput(options);
+  const { supported, listening, toggle, stop, cancel } = useVoiceInput(options);
   useEffect(() => {
     if (disabled && listening) stop();
   }, [disabled, listening, stop]);
+  // A send ends this stretch of speech: its words went with the message.
+  const sent = useRef(sendCount);
+  useEffect(() => {
+    if (sent.current === sendCount) return;
+    sent.current = sendCount;
+    cancel();
+  }, [sendCount, cancel]);
   if (!supported) return null;
   return (
     <IconButton
