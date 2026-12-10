@@ -914,3 +914,143 @@ export const Allowance: StoryObj = {
     return <Docked adapter={adapter} openChat={false} allowance />;
   },
 };
+
+/** Read-only lookups, worded the way an app's `stepFold` words them. */
+const kb = (id: string, what: string): AssistantEvent[] => [
+  {
+    event: 'step_start',
+    data: {
+      id,
+      tool: 'docs__guide_read',
+      title: `Reading the ${what}`,
+      fold: { group: 'Knowledge base', what, one: 'the {what}', many: 'the knowledge base' },
+    },
+  },
+  {
+    event: 'step',
+    data: {
+      kind: 'step',
+      id,
+      tool: 'docs__guide_read',
+      title: `Read the ${what}`,
+      ok: true,
+      ms: 240,
+      fold: { group: 'Knowledge base', what, one: 'the {what}', many: 'the knowledge base' },
+    },
+  },
+];
+const say = (text: string): AssistantEvent[] => [
+  ...text.split(' ').map((w): AssistantEvent => ({ event: 'text', data: { delta: `${w} ` } })),
+  { event: 'text_end', data: {} },
+];
+const tool = (id: string, title: string, ms: number, edit = true): AssistantEvent[] => [
+  { event: 'step_start', data: { id, tool: 'parts__part_edit', title, write: edit } },
+  {
+    event: 'step',
+    data: {
+      kind: 'step',
+      id,
+      tool: 'parts__part_edit',
+      title,
+      ok: true,
+      ms,
+      ...(edit ? { write: { undo: true, status: 'done' as const } } : {}),
+    },
+  },
+];
+/** A long task that keeps adding steps (and two Steer messages) for about a minute. */
+const LIVE_TASK: (AssistantEvent | 'pause' | { steer: string })[] = [
+  { event: 'task', data: { id: 't_live', label: 'Editing the bracket', state: 'open' } },
+  ...kb('k1', 'specs'),
+  ...kb('k2', 'fillet guide'),
+  'pause',
+  ...say(
+    'Edges: the bracket looks square at a glance, but every outer edge carries a small 0.5 mm round so it does not chip. The inside corners are sharp, and the two mounting holes are 4.2 mm through with a 0.3 mm chamfer on the top face. The base is 3 mm thick and the upright 2.5 mm.',
+  ),
+  'pause',
+  { steer: 'we need a tiny fillet - can you look it up?' },
+  ...kb('k3', 'specs'),
+  ...kb('k4', 'fillet guide'),
+  'pause',
+  ...say(
+    'I checked the reference drawing for this bracket: the outer edges take a 0.5 mm fillet, the inside bend a 1 mm fillet so the print does not crack there, and the holes keep their chamfer. A fillet smaller than 0.4 mm would not show on a 0.4 mm nozzle, so 0.5 mm is the smallest that prints.',
+  ),
+  'pause',
+  { steer: "let's do that then" },
+  ...tool('p1', 'Looked up the bracket', 585, false),
+  'pause',
+  ...tool('p2', 'Measured the outer edges', 410, false),
+  'pause',
+  ...say(
+    'Plan: fillet the 12 outer edges at 0.5 mm, the inside bend at 1 mm, then build and check the holes kept their chamfer.',
+  ),
+  'pause',
+  ...tool('p3', 'Filleted the outer edges', 1290),
+  'pause',
+  ...tool('p4', 'Filleted the inside bend', 980),
+  'pause',
+  ...tool('p5', 'Built the bracket', 2400, false),
+  'pause',
+  ...tool('p6', 'Checked the hole chamfers', 310, false),
+  'pause',
+  ...say(
+    'Result: all 12 outer edges now carry a 0.5 mm fillet and the inside bend a 1 mm fillet. The holes kept their 0.3 mm chamfer and the part is one valid solid. Accept to keep it, or tell me what to change.',
+  ),
+];
+
+/**
+ * A long task that keeps adding steps: open any step (the Result, a Steer, the lookups) and it stays
+ * open as new steps arrive. Opening a step, or scrolling up, stops the chat following; ↓ Jump to
+ * latest goes back down and follows again.
+ */
+export const LiveTask: StoryObj = {
+  render: () => {
+    const [adapter] = useState(() => {
+      // An earlier answer above, so the chat already scrolls when the task starts.
+      const base = mockAdapter({ chat: { ...LOOKUPS, id: 'c_live', title: 'Fillet the bracket' } });
+      return {
+        ...base,
+        async send(msg, on, signal) {
+          on({ event: 'chat', data: { id: 'c_live', title: 'Fillet the bracket' } });
+          for (const e of LIVE_TASK) {
+            await wait(e === 'pause' ? 2200 : 'steer' in (e as object) ? 600 : 70);
+            signal?.throwIfAborted();
+            if (e === 'pause') continue;
+            if ('steer' in e) on({ event: 'steered', data: { text: e.steer, at: Date.now() } });
+            else on(e);
+          }
+          on({
+            event: 'done',
+            data: { id: 'c_live', usage: CHAT.usage as NonNullable<AssistantChat['usage']> },
+          });
+          void msg;
+        },
+      } satisfies AssistantAdapter;
+    });
+    return <LiveDock adapter={adapter} />;
+  },
+};
+
+function LiveDock({ adapter }: { adapter: AssistantAdapter }) {
+  const dock = useLumenAssistantDock(adapter, { name: 'Helper' });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: start the task once on mount
+  useEffect(() => {
+    dock.setOpen(true);
+    void dock.chat
+      .open('c_live')
+      .then(() => dock.chat.send('Fillet the bracket so it does not chip'));
+  }, []);
+  return (
+    <LumenShell
+      app="sample"
+      appLabel="Sample app"
+      brand={<span className="px-2 font-semibold">Sample app</span>}
+      nav={nav}
+      user={{ email: 'ada@example.com', name: 'Ada Lovelace' }}
+      headerActions={dock.button}
+      panel={dock.panel}
+    >
+      <div className="p-6 text-muted-foreground text-sm">The app's page sits here.</div>
+    </LumenShell>
+  );
+}
