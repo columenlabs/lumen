@@ -174,11 +174,6 @@ const seconds = (ms?: number) =>
 
 export interface LumenAssistantProps {
   client: AssistantAdapter;
-  /**
-   * When the chat stops following new output to its end: `scroll` only when the person scrolls up
-   * (the default), `open` also when they open a step of a task's card. Jump to latest takes them back.
-   */
-  follow?: 'scroll' | 'open';
   /** The page the person is on, sent with each message. */
   context?: AssistantMessage['context'];
   /** Opens the app's Settings at the assistant (from a "not connected" line). */
@@ -301,7 +296,6 @@ export function LumenAssistant({
   taskView,
   turnTask,
   composerHint,
-  follow = 'scroll',
 }: LumenAssistantProps) {
   const own = useAssistantChat(client);
   const chat = outside ?? own;
@@ -540,7 +534,6 @@ export function LumenAssistant({
                   }
                 >
                   <Messages
-                    follow={follow}
                     chat={chat}
                     status={s}
                     onSettings={onSettings}
@@ -588,7 +581,6 @@ export function LumenAssistant({
 }
 
 function Messages({
-  follow,
   chat,
   status,
   onSettings,
@@ -596,7 +588,6 @@ function Messages({
   onFresh,
   onAnswer,
 }: {
-  follow: 'scroll' | 'open';
   chat: AssistantChatState;
   status: AssistantStatus | undefined;
   onSettings?: () => void;
@@ -607,9 +598,9 @@ function Messages({
 }) {
   const slots = useContext(TaskSlots);
   // Follows the chat to its end as it grows while the person is there (use-stick-to-bottom); once
-  // they scroll up to read (or, with `follow="open"`, open a step) their place stays put and
+  // they scroll up to read, or open a step of a task's card, their place stays put and
   // Jump to latest shows. Sending a message, or opening another chat, goes to the end again.
-  // A step the person opened (with `follow="open"`) holds the list where it is: the end it follows
+  // A step the person opened holds the list where it is: the end it follows
   // becomes their place, so steps folding or growing around them never pull it down.
   const held = useRef(false);
   const stick = useStickToBottom({
@@ -628,13 +619,10 @@ function Messages({
   }, [sent, chat.chatId]);
   const box = stick.scrollRef as unknown as React.RefObject<HTMLDivElement>;
   const [, setHeld] = useState(false);
-  const pause =
-    follow === 'open'
-      ? () => {
-          held.current = true;
-          setHeld(true);
-        }
-      : null;
+  const pause = () => {
+    held.current = true;
+    setHeld(true);
+  };
   const jump = () => {
     held.current = false;
     setHeld(false);
@@ -744,7 +732,7 @@ function Messages({
   );
 }
 
-/** Pauses following the chat's end (a step the person opened), or null when opening does not. */
+/** Pauses following the chat's end when the person opens a step; null outside the chat list. */
 const FollowPause = createContext<(() => void) | null>(null);
 
 const isLive = (i: LiveItem): boolean =>

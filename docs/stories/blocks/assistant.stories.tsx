@@ -1000,13 +1000,11 @@ const LIVE_TASK: (AssistantEvent | 'pause' | { steer: string })[] = [
 
 /**
  * A long task that keeps adding steps: open any step (the Result, a Steer, the lookups) and it stays
- * open as new steps arrive. Scroll up and the chat stops following; ↓ Jump to latest goes back down.
- * `follow` picks whether opening a step also stops the following (`open`) or only scrolling up does.
+ * open as new steps arrive. Opening a step, or scrolling up, stops the chat following; ↓ Jump to
+ * latest goes back down and follows again.
  */
-export const LiveTask: StoryObj<{ follow: 'scroll' | 'open' }> = {
-  args: { follow: 'open' },
-  argTypes: { follow: { control: 'inline-radio', options: ['scroll', 'open'] } },
-  render: ({ follow }) => {
+export const LiveTask: StoryObj = {
+  render: () => {
     const [adapter] = useState(() => {
       // An earlier answer above, so the chat already scrolls when the task starts.
       const base = mockAdapter({ chat: { ...LOOKUPS, id: 'c_live', title: 'Fillet the bracket' } });
@@ -1029,12 +1027,12 @@ export const LiveTask: StoryObj<{ follow: 'scroll' | 'open' }> = {
         },
       } satisfies AssistantAdapter;
     });
-    return <LiveDock adapter={adapter} follow={follow} />;
+    return <LiveDock adapter={adapter} />;
   },
 };
 
-function LiveDock({ adapter, follow }: { adapter: AssistantAdapter; follow: 'scroll' | 'open' }) {
-  const dock = useLumenAssistantDock(adapter, { name: 'Helper', follow });
+function LiveDock({ adapter }: { adapter: AssistantAdapter }) {
+  const dock = useLumenAssistantDock(adapter, { name: 'Helper' });
   // biome-ignore lint/correctness/useExhaustiveDependencies: start the task once on mount
   useEffect(() => {
     dock.setOpen(true);
