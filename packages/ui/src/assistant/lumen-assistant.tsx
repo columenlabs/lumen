@@ -2680,6 +2680,8 @@ export function LumenComposer({
   onStop: () => void;
 }) {
   const [text, setText] = useState('');
+  // Bumped on every send, so the mic stops with it.
+  const [sends, setSends] = useState(0);
   const [caret, setCaret] = useState(0);
   const [closed, setClosed] = useState<string | null>(null);
   const [tier, setTier] = useState<string | null>(null);
@@ -2738,6 +2740,8 @@ export function LumenComposer({
     ...(use ? { use } : {}),
   });
   const clear = () => {
+    // Every send ends here: the mic stops with it (`VoiceButton sendCount`).
+    setSends((n) => n + 1);
     setText('');
     setCaret(0);
     setTier(null);
@@ -3148,6 +3152,7 @@ export function LumenComposer({
               <VoiceButton
                 value={text}
                 onChange={setText}
+                sendCount={sends}
                 size="icon-xs"
                 disabled={disabled}
                 className="text-foreground"
