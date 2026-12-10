@@ -98,14 +98,18 @@ export function planFetch(base: typeof fetch = fetch, name = 'Assistant'): typeo
       tools = tools.filter((t) => t.name === choice.name);
       body.tool_choice = 'required';
     }
-    // Each function as the assistant's own loop sends it: no `strict`, no JSON Schema dialect tag.
+    // Each function as the assistant's own loop sends it, `strict` included (the AI SDK sends
+    // false), with no JSON Schema dialect tag. A plan reads a function with no `strict` as strict
+    // and fills every optional field: measured 2026-12-10 on gpt-6.2-sol, 4 of 4 calls sent a
+    // made-up value for an optional id with `strict` left out, 4 of 4 left it out with false.
     const fns = tools
       .filter((t) => t.type === 'function')
-      .map(({ strict: _, ...t }) => {
+      .map((t) => {
+        const strict = t.strict ?? false;
         const p = (t as { parameters?: Record<string, unknown> }).parameters;
-        if (!p || !('$schema' in p)) return t;
+        if (!p || !('$schema' in p)) return { ...t, strict };
         const { $schema: _s, ...parameters } = p;
-        return { ...t, parameters };
+        return { ...t, strict, parameters };
       });
     const rest = tools.filter((t) => t.type !== 'function');
     const ns = (list: unknown[]) => ({
