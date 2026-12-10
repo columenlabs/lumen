@@ -36,6 +36,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import imageCompression from 'browser-image-compression';
 import {
+  ArrowDownIcon,
   ArrowUpIcon,
   CheckCheckIcon,
   CheckIcon,
@@ -82,6 +83,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useStickToBottom } from 'use-stick-to-bottom';
 import {
   LumenAssistantButton,
   LumenAssistantChats,
@@ -172,6 +174,11 @@ const seconds = (ms?: number) =>
 
 export interface LumenAssistantProps {
   client: AssistantAdapter;
+  /**
+   * When the chat stops following new output to its end: `scroll` only when the person scrolls up
+   * (the default), `open` also when they open a step of a task's card. Jump to latest takes them back.
+   */
+  follow?: 'scroll' | 'open';
   /** The page the person is on, sent with each message. */
   context?: AssistantMessage['context'];
   /** Opens the app's Settings at the assistant (from a "not connected" line). */
@@ -294,6 +301,7 @@ export function LumenAssistant({
   taskView,
   turnTask,
   composerHint,
+  follow = 'scroll',
 }: LumenAssistantProps) {
   const own = useAssistantChat(client);
   const chat = outside ?? own;
@@ -532,6 +540,7 @@ export function LumenAssistant({
                   }
                 >
                   <Messages
+                    follow={follow}
                     chat={chat}
                     status={s}
                     onSettings={onSettings}
@@ -578,10 +587,8 @@ export function LumenAssistant({
   );
 }
 
-/** How near the end of the chat (px) still counts as at the end, so it keeps following. */
-const FOLLOW_PX = 48;
-
 function Messages({
+  follow,
   chat,
   status,
   onSettings,
@@ -589,6 +596,7 @@ function Messages({
   onFresh,
   onAnswer,
 }: {
+  follow: 'scroll' | 'open';
   chat: AssistantChatState;
   status: AssistantStatus | undefined;
   onSettings?: () => void;
@@ -597,110 +605,147 @@ function Messages({
   /** Sends a quick reply as the person's message. */
   onAnswer: (text: string) => void;
 }) {
-  const end = useRef<HTMLDivElement>(null);
-  const box = useRef<HTMLDivElement>(null);
   const slots = useContext(TaskSlots);
-  const count = JSON.stringify(chat.items).length;
-  // Follow the chat as it grows only while the person is at its end: once they scroll up to read,
-  // a streaming answer or a card that changes leaves their place alone. Sending a message, or
-  // opening another chat, goes to the end again.
-  const pinned = useRef(true);
-  const onScroll = () => {
-    const el = box.current;
-    if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_PX;
-  };
+  // Follows the chat to its end as it grows while the person is there (use-stick-to-bottom); once
+  // they scroll up to read (or, with `follow="open"`, open a step) their place stays put and
+  // Jump to latest shows. Sending a message, or opening another chat, goes to the end again.
+  // A step the person opened (with `follow="open"`) holds the list where it is: the end it follows
+  // becomes their place, so steps folding or growing around them never pull it down.
+  const held = useRef(false);
+  const stick = useStickToBottom({
+    initial: 'instant',
+    resize: 'smooth',
+    targetScrollTop: (end, { scrollElement }) => (held.current ? scrollElement.scrollTop : end),
+  });
   // How many messages the person has sent: a reload in place swaps each item for the server's copy
   // (a new `at`), which must not count as a new message and pull the list back to its end.
   const sent = chat.items.reduce((n, it) => n + (it.kind === 'user' ? 1 : 0), 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new message or chat pins the end again
   useEffect(() => {
-    pinned.current = true;
+    held.current = false;
+    setHeld(false);
+    void stick.scrollToBottom('instant');
   }, [sent, chat.chatId]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll to the end as the chat grows
-  useEffect(() => {
-    const el = box.current;
-    // The list's own scroll only: scrollIntoView would move the page and every scroll box around it.
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [count, sent, chat.chatId, chat.loading]);
+  const box = stick.scrollRef as unknown as React.RefObject<HTMLDivElement>;
+  const [, setHeld] = useState(false);
+  const pause =
+    follow === 'open'
+      ? () => {
+          held.current = true;
+          setHeld(true);
+        }
+      : null;
+  const jump = () => {
+    held.current = false;
+    setHeld(false);
+    void stick.scrollToBottom();
+  };
+  const el = stick.scrollRef.current;
+  const below = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0;
+  const away = held.current ? below > 70 : !stick.isAtBottom;
   // The app's own link to Settings, else the shell's, at the section that answers the wait.
   const shellSettings = useOpenSettings();
   const settings = onSettings ? (_section: string) => onSettings() : shellSettings;
   return (
-    <div
-      ref={box}
-      onScroll={onScroll}
-      className="relative min-h-0 flex-1 overflow-y-auto px-3 py-3"
-    >
-      <ReplyToSelection box={box} />
-      {status?.wait && (
-        <Alert className="mb-3">
-          <CircleAlertIcon />
-          <AlertDescription className="flex flex-col items-start gap-2">
-            {status.wait === 'app_cap' && status.allowance
-              ? allowanceWait(status.allowance)
-              : WAIT[status.wait](
-                  status.admin,
-                  status.providers.find((p) => p.id === status.wait_provider)?.label ?? 'API',
-                )}
-            {settings && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  settings(
-                    status.wait === 'app_cap' && status.allowance
-                      ? 'assistant-allowance'
-                      : 'assistant-providers',
-                  )
-                }
-              >
-                {status.wait === 'app_cap' &&
-                status.allowance &&
-                status.allowance.request?.status !== 'open'
-                  ? 'Request more'
-                  : 'Open Settings'}
-              </Button>
+    <div data-slot="chat-messages" className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={stick.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <div ref={stick.contentRef} className="relative">
+          <FollowPause.Provider value={pause}>
+            <ReplyToSelection box={box} />
+            {status?.wait && (
+              <Alert className="mb-3">
+                <CircleAlertIcon />
+                <AlertDescription className="flex flex-col items-start gap-2">
+                  {status.wait === 'app_cap' && status.allowance
+                    ? allowanceWait(status.allowance)
+                    : WAIT[status.wait](
+                        status.admin,
+                        status.providers.find((p) => p.id === status.wait_provider)?.label ?? 'API',
+                      )}
+                  {settings && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        settings(
+                          status.wait === 'app_cap' && status.allowance
+                            ? 'assistant-allowance'
+                            : 'assistant-providers',
+                        )
+                      }
+                    >
+                      {status.wait === 'app_cap' &&
+                      status.allowance &&
+                      status.allowance.request?.status !== 'open'
+                        ? 'Request more'
+                        : 'Open Settings'}
+                    </Button>
+                  )}
+                </AlertDescription>
+              </Alert>
             )}
-          </AlertDescription>
-        </Alert>
+            {chat.loading ? (
+              <p className="flex items-center gap-2 text-muted-foreground text-sm">
+                <Spinner /> Loading the chat…
+              </p>
+            ) : chat.items.length === 0 && !status?.wait ? null : (
+              <TierNames.Provider
+                value={(id) => status?.tiers.find((t) => t.id === id)?.label ?? id}
+              >
+                <UndoWrite.Provider value={chat.undo}>
+                  {/* Retry waits while an answer runs or nobody can pay: hidden then, never disabled. */}
+                  <RetryTurn.Provider value={chat.busy || status?.wait ? null : onRetry}>
+                    <FreshChoice.Provider value={chat.busy ? null : onFresh}>
+                      <Items items={chat.items} onSettle={chat.settle} busy={chat.busy} turns />
+                    </FreshChoice.Provider>
+                  </RetryTurn.Provider>
+                </UndoWrite.Provider>
+              </TierNames.Provider>
+            )}
+            {!chat.busy &&
+              !status?.wait &&
+              (() => {
+                // A task's question shows its answers in its card (its Follow-up step), so they never show twice.
+                const c = lastTurnInCard(chat.items, slots.turn) ? null : lastChoices(chat.items);
+                return c ? (
+                  <div className="mt-2">
+                    <QuickReplies key={chat.items.length} choices={c} onSend={onAnswer} />
+                  </div>
+                ) : null;
+              })()}
+            {/* A turn the app draws as a card shows its own running state there, never a second Thinking. */}
+            {chat.busy && !chat.items.some(isLive) && !lastTurnInCard(chat.items, slots.turn) && (
+              <p className="flex items-center gap-2 py-1 text-muted-foreground text-sm">
+                <Spinner /> Thinking…
+              </p>
+            )}
+          </FollowPause.Provider>
+        </div>
+      </div>
+      {away && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="outline"
+                aria-label="Jump to latest"
+                className="pointer-events-auto size-8 rounded-full bg-background shadow-md"
+                onClick={jump}
+              >
+                <ArrowDownIcon className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Jump to latest</TooltipContent>
+          </Tooltip>
+        </div>
       )}
-      {chat.loading ? (
-        <p className="flex items-center gap-2 text-muted-foreground text-sm">
-          <Spinner /> Loading the chat…
-        </p>
-      ) : chat.items.length === 0 && !status?.wait ? null : (
-        <TierNames.Provider value={(id) => status?.tiers.find((t) => t.id === id)?.label ?? id}>
-          <UndoWrite.Provider value={chat.undo}>
-            {/* Retry waits while an answer runs or nobody can pay: hidden then, never disabled. */}
-            <RetryTurn.Provider value={chat.busy || status?.wait ? null : onRetry}>
-              <FreshChoice.Provider value={chat.busy ? null : onFresh}>
-                <Items items={chat.items} onSettle={chat.settle} busy={chat.busy} turns />
-              </FreshChoice.Provider>
-            </RetryTurn.Provider>
-          </UndoWrite.Provider>
-        </TierNames.Provider>
-      )}
-      {!chat.busy &&
-        !status?.wait &&
-        (() => {
-          // A task's question shows its answers in its card (its Follow-up step), so they never show twice.
-          const c = lastTurnInCard(chat.items, slots.turn) ? null : lastChoices(chat.items);
-          return c ? (
-            <div className="mt-2">
-              <QuickReplies key={chat.items.length} choices={c} onSend={onAnswer} />
-            </div>
-          ) : null;
-        })()}
-      {/* A turn the app draws as a card shows its own running state there, never a second Thinking. */}
-      {chat.busy && !chat.items.some(isLive) && !lastTurnInCard(chat.items, slots.turn) && (
-        <p className="flex items-center gap-2 py-1 text-muted-foreground text-sm">
-          <Spinner /> Thinking…
-        </p>
-      )}
-      <div ref={end} />
     </div>
   );
 }
+
+/** Pauses following the chat's end (a step the person opened), or null when opening does not. */
+const FollowPause = createContext<(() => void) | null>(null);
 
 const isLive = (i: LiveItem): boolean =>
   !!i.live || ((i.kind === 'handoff' || i.kind === 'task') && (i.items as LiveItem[]).some(isLive));
@@ -1950,12 +1995,14 @@ function StepFoldLine({ steps }: { steps: StepItem[] }) {
 function taskRows(items: LiveItem[], answerable: StepChoices | null): TaskRow[] {
   const rows: TaskRow[] = [];
   let looked: StepItem[] = [];
+  let lookedAt = 0;
   let turnHasTools = false;
   let turnStart = 0;
   const flush = () => {
+    // Keyed by its first item, so a lookup that grows into a fold keeps its row (and its open state).
     if (looked.length === 1)
-      rows.push({ key: `l${rows.length}`, kind: 'line', item: looked[0] as LiveItem });
-    else if (looked.length) rows.push({ key: `k${rows.length}`, kind: 'lookups', steps: looked });
+      rows.push({ key: `k${lookedAt}`, kind: 'line', item: looked[0] as LiveItem });
+    else if (looked.length) rows.push({ key: `k${lookedAt}`, kind: 'lookups', steps: looked });
     looked = [];
   };
   items.forEach((it, n) => {
@@ -1968,6 +2015,7 @@ function taskRows(items: LiveItem[], answerable: StepChoices | null): TaskRow[] 
     }
     if (it.kind === 'step' && it.choices) return;
     if (lookup(it)) {
+      if (!looked.length) lookedAt = n;
       looked.push(it as StepItem);
       turnHasTools = true;
       return;
@@ -2045,7 +2093,7 @@ function OwnAnswer({ onSend }: { onSend: (text: string) => void }) {
   );
 }
 
-/** One row of a task's card: a line that opens to its whole text (one open at a time). */
+/** One row of a task's card: a line that opens to its whole text. */
 function TaskRowView({
   row,
   open,
@@ -2151,8 +2199,8 @@ function TaskRowView({
  * A task's turns in the chat (`TaskItem`) as one card: a tinted icon for where it stands, its title
  * and a line under it (the app's `taskView`), the app's buttons (`taskActions`), Stop while it runs
  * and a chevron that folds its steps. The person's first message sits above it; everything after,
- * the assistant's words included, is a step inside it (`taskRows`). Only the newest step is open:
- * when the next one starts the one before folds, and any step opens again with a tap. Messages
+ * the assistant's words included, is a step inside it (`taskRows`). The newest step opens by itself:
+ * when the next one starts the one before folds; a step the person opens or closes stays so. Messages
  * queued while it runs wait under it (`TaskQueue`).
  */
 function TaskBlock({
@@ -2182,12 +2230,14 @@ function TaskBlock({
   const inner = items.slice(first + 1);
   const answerable = answer && !busy ? lastChoices(items) : null;
   const rows = taskRows(inner, answerable);
-  // The newest row is open unless the person picked another since the rows last changed.
-  const [picked, setPicked] = useState<{ at: number; open: number | null } | null>(null);
-  const newest = rows.length - 1;
-  // A fold of lookups stays one line until tapped; the newest words or message open.
-  const auto = rows[newest]?.kind === 'line' || rows[newest]?.kind === 'lookups' ? null : newest;
-  const open = picked && picked.at === rows.length ? picked.open : auto;
+  // The newest words or message open by themselves and fold when the next step starts (a fold of
+  // lookups stays one line until tapped). A row the person opens or closes stays that way, by its
+  // key, however many steps come after it.
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const pause = useContext(FollowPause);
+  const newest = rows[rows.length - 1];
+  const auto = newest && newest.kind !== 'line' && newest.kind !== 'lookups' ? newest.key : null;
+  const isOpen = (key: string) => picked[key] ?? key === auto;
   const failed = inner.some((x) => x.kind === 'step' && (!x.ok || x.write?.status === 'failed'));
   const card = (
     <WorkCard
@@ -2200,12 +2250,16 @@ function TaskBlock({
       open={failed || !!answerable || state === 'open'}
       rows
     >
-      {rows.map((r, n) => (
+      {rows.map((r) => (
         <TaskRowView
           key={r.key}
           row={r}
-          open={open === n}
-          onToggle={() => setPicked({ at: rows.length, open: open === n ? null : n })}
+          open={isOpen(r.key)}
+          onToggle={() => {
+            const next = !isOpen(r.key);
+            if (next) pause?.();
+            setPicked((p) => ({ ...p, [r.key]: next }));
+          }}
           onSettle={onSettle}
           busy={busy}
         />
