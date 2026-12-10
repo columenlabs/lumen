@@ -619,6 +619,17 @@ function Messages({
   }, [sent, chat.chatId]);
   const box = stick.scrollRef as unknown as React.RefObject<HTMLDivElement>;
   const [, setHeld] = useState(false);
+  // Kept for the chat they were made in: a new chat's first answer names it (null until then).
+  const [picks, setPicks] = useState<{ chat: string | null; open: Record<string, boolean> }>({
+    chat: chat.chatId,
+    open: {},
+  });
+  const ours = (p: typeof picks) => p.chat === chat.chatId || p.chat === null;
+  const rowPicks = {
+    picks: ours(picks) ? picks.open : {},
+    set: (key: string, open: boolean) =>
+      setPicks((p) => ({ chat: chat.chatId, open: { ...(ours(p) ? p.open : {}), [key]: open } })),
+  };
   const pause = () => {
     held.current = true;
     setHeld(true);
@@ -639,74 +650,77 @@ function Messages({
       <div ref={stick.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         <div ref={stick.contentRef} className="relative">
           <FollowPause.Provider value={pause}>
-            <ReplyToSelection box={box} />
-            {status?.wait && (
-              <Alert className="mb-3">
-                <CircleAlertIcon />
-                <AlertDescription className="flex flex-col items-start gap-2">
-                  {status.wait === 'app_cap' && status.allowance
-                    ? allowanceWait(status.allowance)
-                    : WAIT[status.wait](
-                        status.admin,
-                        status.providers.find((p) => p.id === status.wait_provider)?.label ?? 'API',
-                      )}
-                  {settings && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        settings(
-                          status.wait === 'app_cap' && status.allowance
-                            ? 'assistant-allowance'
-                            : 'assistant-providers',
-                        )
-                      }
-                    >
-                      {status.wait === 'app_cap' &&
-                      status.allowance &&
-                      status.allowance.request?.status !== 'open'
-                        ? 'Request more'
-                        : 'Open Settings'}
-                    </Button>
-                  )}
-                </AlertDescription>
-              </Alert>
-            )}
-            {chat.loading ? (
-              <p className="flex items-center gap-2 text-muted-foreground text-sm">
-                <Spinner /> Loading the chat…
-              </p>
-            ) : chat.items.length === 0 && !status?.wait ? null : (
-              <TierNames.Provider
-                value={(id) => status?.tiers.find((t) => t.id === id)?.label ?? id}
-              >
-                <UndoWrite.Provider value={chat.undo}>
-                  {/* Retry waits while an answer runs or nobody can pay: hidden then, never disabled. */}
-                  <RetryTurn.Provider value={chat.busy || status?.wait ? null : onRetry}>
-                    <FreshChoice.Provider value={chat.busy ? null : onFresh}>
-                      <Items items={chat.items} onSettle={chat.settle} busy={chat.busy} turns />
-                    </FreshChoice.Provider>
-                  </RetryTurn.Provider>
-                </UndoWrite.Provider>
-              </TierNames.Provider>
-            )}
-            {!chat.busy &&
-              !status?.wait &&
-              (() => {
-                // A task's question shows its answers in its card (its Follow-up step), so they never show twice.
-                const c = lastTurnInCard(chat.items, slots.turn) ? null : lastChoices(chat.items);
-                return c ? (
-                  <div className="mt-2">
-                    <QuickReplies key={chat.items.length} choices={c} onSend={onAnswer} />
-                  </div>
-                ) : null;
-              })()}
-            {/* A turn the app draws as a card shows its own running state there, never a second Thinking. */}
-            {chat.busy && !chat.items.some(isLive) && !lastTurnInCard(chat.items, slots.turn) && (
-              <p className="flex items-center gap-2 py-1 text-muted-foreground text-sm">
-                <Spinner /> Thinking…
-              </p>
-            )}
+            <RowPicks.Provider value={rowPicks}>
+              <ReplyToSelection box={box} />
+              {status?.wait && (
+                <Alert className="mb-3">
+                  <CircleAlertIcon />
+                  <AlertDescription className="flex flex-col items-start gap-2">
+                    {status.wait === 'app_cap' && status.allowance
+                      ? allowanceWait(status.allowance)
+                      : WAIT[status.wait](
+                          status.admin,
+                          status.providers.find((p) => p.id === status.wait_provider)?.label ??
+                            'API',
+                        )}
+                    {settings && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          settings(
+                            status.wait === 'app_cap' && status.allowance
+                              ? 'assistant-allowance'
+                              : 'assistant-providers',
+                          )
+                        }
+                      >
+                        {status.wait === 'app_cap' &&
+                        status.allowance &&
+                        status.allowance.request?.status !== 'open'
+                          ? 'Request more'
+                          : 'Open Settings'}
+                      </Button>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {chat.loading ? (
+                <p className="flex items-center gap-2 text-muted-foreground text-sm">
+                  <Spinner /> Loading the chat…
+                </p>
+              ) : chat.items.length === 0 && !status?.wait ? null : (
+                <TierNames.Provider
+                  value={(id) => status?.tiers.find((t) => t.id === id)?.label ?? id}
+                >
+                  <UndoWrite.Provider value={chat.undo}>
+                    {/* Retry waits while an answer runs or nobody can pay: hidden then, never disabled. */}
+                    <RetryTurn.Provider value={chat.busy || status?.wait ? null : onRetry}>
+                      <FreshChoice.Provider value={chat.busy ? null : onFresh}>
+                        <Items items={chat.items} onSettle={chat.settle} busy={chat.busy} turns />
+                      </FreshChoice.Provider>
+                    </RetryTurn.Provider>
+                  </UndoWrite.Provider>
+                </TierNames.Provider>
+              )}
+              {!chat.busy &&
+                !status?.wait &&
+                (() => {
+                  // A task's question shows its answers in its card (its Follow-up step), so they never show twice.
+                  const c = lastTurnInCard(chat.items, slots.turn) ? null : lastChoices(chat.items);
+                  return c ? (
+                    <div className="mt-2">
+                      <QuickReplies key={chat.items.length} choices={c} onSend={onAnswer} />
+                    </div>
+                  ) : null;
+                })()}
+              {/* A turn the app draws as a card shows its own running state there, never a second Thinking. */}
+              {chat.busy && !chat.items.some(isLive) && !lastTurnInCard(chat.items, slots.turn) && (
+                <p className="flex items-center gap-2 py-1 text-muted-foreground text-sm">
+                  <Spinner /> Thinking…
+                </p>
+              )}
+            </RowPicks.Provider>
           </FollowPause.Provider>
         </div>
       </div>
@@ -734,6 +748,11 @@ function Messages({
 
 /** Pauses following the chat's end when the person opens a step; null outside the chat list. */
 const FollowPause = createContext<(() => void) | null>(null);
+/** The task rows the person opened or closed in this chat, by row key (see `itemKeys`). */
+const RowPicks = createContext<{
+  picks: Record<string, boolean>;
+  set: (key: string, open: boolean) => void;
+} | null>(null);
 
 const isLive = (i: LiveItem): boolean =>
   !!i.live || ((i.kind === 'handoff' || i.kind === 'task') && (i.items as LiveItem[]).some(isLive));
@@ -1980,7 +1999,33 @@ function StepFoldLine({ steps }: { steps: StepItem[] }) {
  * Follow-up, holding the question's answers. Lookups in a row fold into one line; the person's
  * later messages (answers, steering) are rows too.
  */
-function taskRows(items: LiveItem[], answerable: StepChoices | null): TaskRow[] {
+/**
+ * A key for each item that stays the same wherever the item is drawn: in a live turn's card, in the
+ * server's copy after a reload in place, or in an earlier card that takes the turn in as a Steer row.
+ * A step, draft or task keeps its own id; a message its words (a reload in place gives it a new
+ * `at`); anything else counts on from the keyed item before it.
+ */
+function itemKeys(items: LiveItem[]): string[] {
+  let prev = '^';
+  let run = 0;
+  return items.map((it) => {
+    const id = 'id' in it && typeof it.id === 'string' && it.kind !== 'user' ? it.id : null;
+    const own = it.kind === 'user' ? `u:${it.text.slice(0, 200)}` : id ? `i:${id}` : null;
+    if (own) {
+      prev = own;
+      run = 0;
+      return own;
+    }
+    run += 1;
+    return `${prev}+${run}`;
+  });
+}
+
+function taskRows(
+  items: LiveItem[],
+  answerable: StepChoices | null,
+  keys: string[] = itemKeys(items),
+): TaskRow[] {
   const rows: TaskRow[] = [];
   let looked: StepItem[] = [];
   let lookedAt = 0;
@@ -1989,8 +2034,13 @@ function taskRows(items: LiveItem[], answerable: StepChoices | null): TaskRow[] 
   const flush = () => {
     // Keyed by its first item, so a lookup that grows into a fold keeps its row (and its open state).
     if (looked.length === 1)
-      rows.push({ key: `k${lookedAt}`, kind: 'line', item: looked[0] as LiveItem });
-    else if (looked.length) rows.push({ key: `k${lookedAt}`, kind: 'lookups', steps: looked });
+      rows.push({
+        key: keys[lookedAt] ?? `k${lookedAt}`,
+        kind: 'line',
+        item: looked[0] as LiveItem,
+      });
+    else if (looked.length)
+      rows.push({ key: keys[lookedAt] ?? `k${lookedAt}`, kind: 'lookups', steps: looked });
     looked = [];
   };
   items.forEach((it, n) => {
@@ -1998,7 +2048,7 @@ function taskRows(items: LiveItem[], answerable: StepChoices | null): TaskRow[] 
       flush();
       turnHasTools = false;
       turnStart = rows.length + 1;
-      rows.push({ key: `u${n}`, kind: 'you', text: it.text, steered: true });
+      rows.push({ key: keys[n] ?? `u${n}`, kind: 'you', text: it.text, steered: true });
       return;
     }
     if (it.kind === 'step' && it.choices) return;
@@ -2019,11 +2069,11 @@ function taskRows(items: LiveItem[], answerable: StepChoices | null): TaskRow[] 
         : turnHasTools || rows.slice(turnStart).some((r) => r.kind !== 'words')
           ? 'Result'
           : 'Reply';
-      rows.push({ key: `t${n}`, kind: 'words', tag, text: it.text, live: it.live });
+      rows.push({ key: keys[n] ?? `t${n}`, kind: 'words', tag, text: it.text, live: it.live });
       return;
     }
     if (it.kind === 'step' || it.kind === 'draft') turnHasTools = true;
-    rows.push({ key: `i${n}`, kind: 'line', item: it });
+    rows.push({ key: keys[n] ?? `i${n}`, kind: 'line', item: it });
   });
   flush();
   // The last words of the chat, while its question waits: the Follow-up, with its answers.
@@ -2217,11 +2267,16 @@ function TaskBlock({
   const head = items.slice(0, first + 1);
   const inner = items.slice(first + 1);
   const answerable = answer && !busy ? lastChoices(items) : null;
-  const rows = taskRows(inner, answerable);
+  const rows = taskRows(inner, answerable, itemKeys(items).slice(first + 1));
   // The newest words or message open by themselves and fold when the next step starts (a fold of
   // lookups stays one line until tapped). A row the person opens or closes stays that way, by its
-  // key, however many steps come after it.
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  // key, however many steps come after it, and when the app draws the turn again in another card
+  // (a follow-up taken into an earlier card as it ends): the chat keeps the picks, not the card.
+  const kept = useContext(RowPicks);
+  const [own, setOwn] = useState<Record<string, boolean>>({});
+  const picked = kept?.picks ?? own;
+  const setPick =
+    kept?.set ?? ((key: string, open: boolean) => setOwn((p) => ({ ...p, [key]: open })));
   const pause = useContext(FollowPause);
   const newest = rows[rows.length - 1];
   const auto = newest && newest.kind !== 'line' && newest.kind !== 'lookups' ? newest.key : null;
@@ -2246,7 +2301,7 @@ function TaskBlock({
           onToggle={() => {
             const next = !isOpen(r.key);
             if (next) pause?.();
-            setPicked((p) => ({ ...p, [r.key]: next }));
+            setPick(r.key, next);
           }}
           onSettle={onSettle}
           busy={busy}
