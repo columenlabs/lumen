@@ -80,6 +80,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -619,16 +620,31 @@ function Messages({
   }, [sent, chat.chatId]);
   const box = stick.scrollRef as unknown as React.RefObject<HTMLDivElement>;
   const [, setHeld] = useState(false);
-  // Kept for the chat they were made in: a new chat's first answer names it (null until then).
+  // Kept for the chat they were made in (a new chat's first answer names it; null until then),
+  // and in the tab's session storage, so a reload of the page opens the same steps again.
   const [picks, setPicks] = useState<{ chat: string | null; open: Record<string, boolean> }>({
     chat: chat.chatId,
     open: {},
   });
-  const ours = (p: typeof picks) => p.chat === chat.chatId || p.chat === null;
+  const current = useMemo(
+    () =>
+      picks.chat === chat.chatId || (picks.chat === null && Object.keys(picks.open).length)
+        ? picks.open
+        : readPicks(chat.chatId),
+    [picks, chat.chatId],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the new chat gets its id
+  useEffect(() => {
+    if (picks.chat === null && chat.chatId && Object.keys(picks.open).length)
+      savePicks(chat.chatId, picks.open);
+  }, [chat.chatId]);
   const rowPicks = {
-    picks: ours(picks) ? picks.open : {},
-    set: (key: string, open: boolean) =>
-      setPicks((p) => ({ chat: chat.chatId, open: { ...(ours(p) ? p.open : {}), [key]: open } })),
+    picks: current,
+    set: (key: string, open: boolean) => {
+      const next = { ...current, [key]: open };
+      savePicks(chat.chatId, next);
+      setPicks({ chat: chat.chatId, open: next });
+    },
   };
   const pause = () => {
     held.current = true;
@@ -748,6 +764,25 @@ function Messages({
 
 /** Pauses following the chat's end when the person opens a step; null outside the chat list. */
 const FollowPause = createContext<(() => void) | null>(null);
+const picksKey = (chatId: string) => `lumen:task-rows:${chatId}`;
+/** The rows opened or closed in a chat, as kept in this tab (empty when storage is off). */
+function readPicks(chatId: string | null): Record<string, boolean> {
+  if (!chatId) return {};
+  try {
+    const v = JSON.parse(sessionStorage.getItem(picksKey(chatId)) ?? '{}');
+    return v && typeof v === 'object' ? (v as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+function savePicks(chatId: string | null, open: Record<string, boolean>) {
+  if (!chatId) return;
+  try {
+    sessionStorage.setItem(picksKey(chatId), JSON.stringify(open));
+  } catch {
+    // Storage full or off: the picks still hold until the page reloads.
+  }
+}
 /** The task rows the person opened or closed in this chat, by row key (see `itemKeys`). */
 const RowPicks = createContext<{
   picks: Record<string, boolean>;
