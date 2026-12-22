@@ -23,6 +23,9 @@ Pin it to the same exact version as the other Lumen packages. The command needs 
 | `lumen-ship release` | One patch release at `main` once `cadence.every` merges landed since the newest release tag, or on the first merge `cadence.days` days after it. `FORCE=1` cuts it now |
 | `lumen-ship release minor` | Tags `main` as the next minor. Its notes are the hand-written `docs/releases/v<major>.<minor>.0.md`, which must be on `main` |
 | `lumen-ship release notes` | Sets the newest minor's notes from its file again |
+| `lumen-ship release prepare [minor]` | Writes the next version on `main` without releasing it (below) |
+| `lumen-ship release ship [sha]` | Releases a prepared commit exactly as it is (`HEAD` by default) |
+| `lumen-ship release changelog` | Adds every release the changelog file lacks, from its GitHub notes. Entries already there stay as they are |
 | `lumen-ship release tag v1.2.3` | Makes the release of a tag that already exists (for a publish job that tags first). `REDO=1` writes its notes again |
 
 `DRY_RUN=1` prints what it would do and creates nothing.
@@ -66,6 +69,17 @@ app.get('/api/releases', (c) =>
 ```
 
 `listReleases` pages newest first (`limit` 1 to 50, 20 by default; `before` an ISO time) and, with `canSee`, keeps a takeaway about some apps only for people who may open one of them.
+
+A changelog that cannot be written stops the run: no tag, no release, no `promote`.
+
+### Prove a version before it ships
+
+When one environment must prove the exact commit another one gets, write the version first and release it later:
+
+1. `lumen-ship release prepare` commits the next version to `main`: its changelog entry and its notes (`docs/releases/<tag>.md`), as one commit named `changelog: <tag>`. Nothing is tagged. Deploy that commit where you test.
+2. Ship that commit, then run `lumen-ship release ship <sha>`: the tag and the GitHub release go on that very commit, with the notes it carries.
+
+The number always follows the newest release tag, so a version that was prepared and never shipped is written again under the same number, with the merges since. `ship` refuses a commit that is not a prepared version, and one whose number is already released elsewhere. A release's `published_at` in the changelog is when it was prepared.
 
 ### `lumen-ship.json`
 
