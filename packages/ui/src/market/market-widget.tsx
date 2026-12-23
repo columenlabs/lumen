@@ -63,6 +63,8 @@ const day = (iso: string) =>
   iso
     ? new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     : '';
+const month = (iso: string) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
 /** Change from the prior close, in percent. */
 export const changeOf = (s: MarketSeries) => {
   const last = s.bars.at(-1)?.c;
@@ -619,7 +621,11 @@ function Widget({ s, onOpen, live }: { s: MarketSeries; onOpen?: () => void; liv
           <Skeleton className="h-5 w-14" />
         )}
         {s.daily ? (
-          <span className="text-[10px] text-muted-foreground">Daily · {day(s.daily.asOf)}</span>
+          <span className="text-[10px] text-muted-foreground">
+            {s.daily.preliminary
+              ? `${month(s.daily.asOf)} · preliminary`
+              : `Daily · ${day(s.daily.asOf)}`}
+          </span>
         ) : s.delayed ? (
           last !== undefined && <DelayedChip at={s.bars.at(-1)?.t} />
         ) : s.via ? (
