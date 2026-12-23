@@ -39,8 +39,10 @@ export interface MarketSeries {
    * Set for daily breadth and macro series (stored, not live): bars are days, `prevClose` is the
    * day before, and the change reads in points when `points` (a % above the 50-day moving 3 points,
    * not 5%). `asOf` is the last day, `YYYY-MM-DD`.
+   * `preliminary` marks a monthly value its source may still change: the widget names the month
+   * and says so, in place of a day that would read as final.
    */
-  daily?: { asOf: string; points: boolean };
+  daily?: { asOf: string; points: boolean; preliminary?: boolean };
   /** Trades since the session closed (pre-market, after hours, overnight), read while it is shut. */
   extended?: MarketExtended;
 }
