@@ -469,7 +469,12 @@ function OwnCapUse({ s }: { s: AssistantStatus }) {
       }
     >
       <div className="flex w-56 min-w-0 flex-col gap-1">
-        <ShareMeter value={cap > 0 ? used / cap : 1} wide capped />
+        <ShareMeter
+          value={cap > 0 ? used / cap : 1}
+          label={cap > 0 && !full ? undefined : 'All used'}
+          wide
+          capped
+        />
         <span
           className="truncate text-muted-foreground text-xs"
           title={`${usd(used)} of ${usd(cap)}${full ? ' · Cap reached: credits pay' : ''}`}
@@ -1079,7 +1084,12 @@ function Allowance({ client }: { client: AssistantAdapter }) {
                   {a.period === 'month' ? ' this month' : ''}
                 </span>
               </div>
-              <ShareMeter value={a.total > 0 ? a.used / a.total : 1} wide />
+              <ShareMeter
+                value={a.total > 0 ? a.used / a.total : 1}
+                label={a.used < a.total ? undefined : 'All used'}
+                wide
+                capped
+              />
             </div>
             {r && (
               <SettingField
