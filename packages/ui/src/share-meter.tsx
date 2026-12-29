@@ -49,7 +49,10 @@ export function ShareMeter({
   segments?: ShareSegment[];
   /** Fills its cell (a list row) instead of the fixed table width. */
   wide?: boolean;
-  /** A share that stops at its cap: no spill slot, so the bar takes the whole track. */
+  /**
+   * A share that stops at its cap: no spill slot, so the bar takes the whole track, and the number
+   * stops at 100% (99% until the cap is really reached). Say the real amounts beside it.
+   */
   capped?: boolean;
   className?: string;
 }) {
@@ -57,6 +60,8 @@ export function ShareMeter({
     ?.filter((s) => s.value > 0)
     .map((s) => `${s.label ?? ''} ${Math.round(s.value * 100)}%`.trim());
   const over = !capped && kind !== 'health' && value > 1;
+  const shown = Math.round(value * 100);
+  const percent = !capped || kind === 'health' ? shown : value >= 1 ? 100 : Math.min(shown, 99);
   const spill = over ? Math.min(value - 1, SPILL_MAX) / SPILL_MAX : 0;
   return (
     <span
@@ -97,7 +102,7 @@ export function ShareMeter({
         </span>
       </span>
       <span className={cn('num shrink-0 text-right text-xs', capped ? 'w-auto' : 'w-11')}>
-        {label ?? `${Math.round(value * 100)}%`}
+        {label ?? `${percent}%`}
       </span>
     </span>
   );
