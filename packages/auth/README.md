@@ -20,10 +20,12 @@ Pin it to the same exact version as the other Lumen packages.
 import { AccessVerifier, accessToken } from '@columenlabs/lumen-auth';
 
 // One per isolate: the team's signing keys are fetched once and kept an hour. A key fetch gives up after
-// 3 s (ACCESS_CERTS_MS), only one runs at a time, and keys already held keep verifying while it retries.
+// 3 s (ACCESS_CERTS_MS), each request makes its own (a page closed mid-load never holds another request),
+// and keys already held keep verifying while new ones load.
 const access = new AccessVerifier({
   teamDomain: 'myteam.cloudflareaccess.com',
   aud: [env.ACCESS_AUD],            // one application's AUD tag, or several (one Worker, several hosts)
+  onKeysError: (e) => console.error('access keys', e), // optional: a refusal that was not the token's fault
 });
 
 const who = await access.verify(accessToken(request));
@@ -38,7 +40,7 @@ who.sub;           // Access's subject id
 | Export | |
 |---|---|
 | `AccessVerifier(config, fetch?, now?)` | `verify(token)` → `AccessIdentity` or `null`. `fetch` and `now` are for tests |
-| `AccessConfig` | `{ teamDomain, aud }` |
+| `AccessConfig` | `{ teamDomain, aud, onKeysError? }` |
 | `AccessIdentity` | `{ sub, email?, serviceToken? }` |
 | `accessToken(request)` | The request's `Cf-Access-Jwt-Assertion`, if any |
 | `ACCESS_HEADER` | `'cf-access-jwt-assertion'` |
