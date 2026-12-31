@@ -48,7 +48,10 @@ const b64url = (bytes: ArrayBuffer | Uint8Array) =>
 const HOST_ID = /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const random = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
 
-export class SigninError extends Error {}
+export class SigninError extends Error {
+  /** The provider ended the sign-in: only signing in again helps. */
+  ended?: boolean;
+}
 
 /** The sign-in address to open, and the registration with its new pending sign-in. */
 export async function startChatgpt(
@@ -102,10 +105,14 @@ async function token(fetchFn: typeof fetch, form: Record<string, string>) {
   const b = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok || typeof b.access_token !== 'string' || typeof b.refresh_token !== 'string') {
     const code = typeof b.error === 'string' ? b.error : `HTTP ${res.status}`;
-    throw new SigninError(
-      code === 'invalid_grant'
-        ? 'That sign-in has expired or was used already: sign in again.'
-        : `OpenAI refused the sign-in (${code}).`,
+    throw Object.assign(
+      new SigninError(
+        code === 'invalid_grant'
+          ? 'That sign-in has expired or was used already: sign in again.'
+          : `OpenAI refused the sign-in (${code}).`,
+      ),
+      // The request is the same every time, so a refusal is about the sign-in, not a passing fault.
+      { ended: res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429 },
     );
   }
   return {

@@ -582,7 +582,7 @@ export interface KeyState {
   /** Set when it is a plan sign-in, not a key. */
   via?: AssistantSignin;
   saved_at?: number;
-  test?: { at: number; ok: boolean; detail: string };
+  test?: { at: number; ok: boolean; detail: string; ended?: boolean };
 }
 
 /** This month's spend of one person, per tier and advice. */
@@ -721,6 +721,8 @@ export interface AssistantStatus {
   wait: AssistantWait | null;
   /** The provider the wait is about: the one the person's tier runs on. */
   wait_provider?: AssistantProvider;
+  /** What to do about the wait, when there is more to say than `wait` does (a sign-in that ended). */
+  wait_text?: string;
   admin: boolean;
   tier: string;
   tiers: AssistantTierRow[];

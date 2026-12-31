@@ -91,6 +91,7 @@ import {
   ownPlanCalls,
   ownPlanUsd,
   planDocName,
+  signinText,
   waitText,
   withProvider,
 } from './state';
@@ -467,6 +468,12 @@ function shownError(err: unknown, plan = false): { message: string; code: string
   // The AI SDK's errors (APICallError, and RetryError around its last one) carry the HTTP status as
   // statusCode: say what that status means, never the body; the body goes to the log only.
   const call = sdkCall(err);
+  // A plan's token refused before it ran out: the person signed out elsewhere, or the plan ended it.
+  if (call && plan && call.status === 401)
+    return {
+      message: signinText('ended', /x\.ai|grok\.com/.test(call.url) ? 'xai' : 'openai'),
+      code: 'key_refused',
+    };
   // OpenAI names the reason in its body (a plan's usage limit answers 500): say that reason.
   if (call?.code && /openai\.com|chatgpt\.com/.test(call.url))
     return {
@@ -942,16 +949,17 @@ export class Assistant {
       const base = await e.rules;
       const rules: PayingRules = free ? { ...base, only: 'app', free: true } : base;
       const reads = await e.payers;
-      let { paying, wait } = this.state.pickPayer(reads, main.model.provider, rules);
+      let { paying, wait, signin } = this.state.pickPayer(reads, main.model.provider, rules);
       const fb = paying ? undefined : this.fallbackOf(main);
       if (fb) {
         const other = this.state.pickPayer(reads, fb.model.provider, rules);
-        if (other.paying) ({ main, paying, wait } = { main: fb, ...other });
+        if (other.paying)
+          ({ main, paying, wait, signin } = { main: fb, signin: undefined, ...other });
       }
       if (!paying) {
         const code = wait ?? 'not_connected';
         throw new AssistantError(
-          waitText(code, main.model.provider, !!this.o.allowance),
+          waitText(code, main.model.provider, !!this.o.allowance, signin),
           code,
           402,
         );
@@ -1323,7 +1331,7 @@ export class Assistant {
     // The binding's last test has no token doc to sit in; it is read beside the rest.
     const linkTest = this.o.web?.scrapeql?.fetch ? this.state.scrapeqlLink() : null;
     const ownWays = await this.ownWaysOf(caller);
-    const [p, providers, scrapeql, spend, appCap, ownCap, { paying, wait }, ownUsed] =
+    const [p, providers, scrapeql, spend, appCap, ownCap, { paying, wait, signin }, ownUsed] =
       await Promise.all([
         this.state.person(caller.id),
         Promise.all(
@@ -1392,6 +1400,7 @@ export class Assistant {
       })),
       wait,
       ...(wait ? { wait_provider: mainModel.provider } : {}),
+      ...(wait && signin ? { wait_text: signinText(signin, mainModel.provider) } : {}),
       admin: caller.admin,
       tier: main.id,
       tiers,
@@ -1879,6 +1888,8 @@ export class Assistant {
       }),
     }).catch((err: unknown) => {
       if (signal?.aborted) throw err;
+      if (plan && sdkCall(err)?.status === 401)
+        throw new AssistantError(signinText('ended', s.model.provider), 'key_refused', 402);
       // The provider's own reason (a used-up plan says so).
       const e = err as { responseBody?: string; message?: string };
       let er: { code?: unknown; type?: unknown; message?: unknown } = { message: e?.message };
@@ -1991,16 +2002,20 @@ export class Assistant {
     const began = Date.now();
     let s = await this.session(caller, await this.mainTier(caller, o.task));
     const { rules, free } = await this.rulesFor(caller, s.tier.id, o.payer);
-    let { paying, wait } = await this.state.paying(caller.id, s.model.provider, rules);
+    let { paying, wait, signin } = await this.state.paying(caller.id, s.model.provider, rules);
     const fb = paying ? undefined : this.fallbackOf(s);
     if (fb) {
       const other = await this.state.paying(caller.id, fb.model.provider, rules);
-      if (other.paying) ({ s, paying, wait } = { s: fb, ...other });
+      if (other.paying) ({ s, paying, wait, signin } = { s: fb, signin: undefined, ...other });
     }
     s.meter.ctx = { task: o.task, ...(o.run && { run: o.run.id }) };
     if (!paying) {
       const code = wait ?? 'not_connected';
-      throw new AssistantError(waitText(code, s.model.provider, !!this.o.allowance), code, 402);
+      throw new AssistantError(
+        waitText(code, s.model.provider, !!this.o.allowance, signin),
+        code,
+        402,
+      );
     }
     const max = Math.min(o.maxTokens ?? 1000, COMPLETE_MAX_TOKENS);
     const parts = (typeof o.prompt === 'string' ? [o.prompt] : o.prompt).filter(Boolean);

@@ -674,11 +674,12 @@ function Messages({
                   <AlertDescription className="flex flex-col items-start gap-2">
                     {status.wait === 'app_cap' && status.allowance
                       ? allowanceWait(status.allowance)
-                      : WAIT[status.wait](
+                      : (status.wait_text ??
+                        WAIT[status.wait](
                           status.admin,
                           status.providers.find((p) => p.id === status.wait_provider)?.label ??
                             'API',
-                        )}
+                        ))}
                     {settings && (
                       <Button
                         size="sm"
