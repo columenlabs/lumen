@@ -242,10 +242,13 @@ export async function refreshGrok(t: GrokTokens, fetchFn: typeof fetch): Promise
   const b = await json(res);
   const n = res.ok ? tokensOf(b, t) : null;
   if (!n)
-    throw new GrokSigninError(
-      b.error === 'invalid_grant'
-        ? 'The Grok sign-in has ended: sign in again.'
-        : `xAI refused the sign-in (${typeof b.error === 'string' ? b.error : `HTTP ${res.status}`}).`,
+    throw Object.assign(
+      new GrokSigninError(
+        b.error === 'invalid_grant'
+          ? 'The Grok sign-in has ended: sign in again.'
+          : `xAI refused the sign-in (${typeof b.error === 'string' ? b.error : `HTTP ${res.status}`}).`,
+      ),
+      { ended: b.error === 'invalid_grant' },
     );
   return n;
 }

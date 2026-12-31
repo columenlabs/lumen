@@ -45,7 +45,12 @@ export interface KeyTest {
   at: number;
   ok: boolean;
   detail: string;
+  /** A plan sign-in the provider ended: only signing in again helps. */
+  ended?: boolean;
 }
+
+/** Whether a failed refresh means the provider ended the sign-in (not a passing fault). */
+const signinEnded = (err: unknown) => (err as { ended?: unknown } | null)?.ended === true;
 
 export interface KeyDoc {
   api_key: string;
@@ -262,6 +267,15 @@ export interface PayingRules {
   only?: AssistantPayer;
   /** The app's key, not counted against the person's allowance and never stopped by it. */
   free?: boolean;
+}
+
+/** Why a kept plan sign-in gives no token: the provider ended it, or a renewal failed this time. */
+export type SigninLapse = 'ended' | 'failed';
+/** Who pays, or why nobody can; `signin` when it is because the person's plan sign-in lapsed. */
+export interface Payer {
+  paying: Paying | null;
+  wait: AssistantWait | null;
+  signin?: SigninLapse;
 }
 
 /** What `payerReads` read, for `pickPayer`: one round of reads serves every provider. */
@@ -574,14 +588,30 @@ export class State {
       const t = await way.refresh(plan.tokens, this.o.fetch ?? fetch);
       log(true);
       await this.docs.update<KeyDoc>(id, name, (prev) =>
-        prev && same(prev) ? { ...prev, api_key: t.access_token, [plan.via]: t } : prev,
+        prev && same(prev)
+          ? {
+              ...prev,
+              api_key: t.access_token,
+              [plan.via]: t,
+              // The sign-in works again: a refresh that failed before no longer counts.
+              ...(prev.test?.ok === false ? { test: null } : {}),
+            }
+          : prev,
       );
       return t.access_token;
     } catch (err) {
       log(false);
       const now = await this.docs.update<KeyDoc>(id, name, (prev) =>
         prev && same(prev)
-          ? { ...prev, test: { at: Date.now(), ok: false, detail: (err as Error).message } }
+          ? {
+              ...prev,
+              test: {
+                at: Date.now(),
+                ok: false,
+                detail: (err as Error).message,
+                ...(signinEnded(err) ? { ended: true } : {}),
+              },
+            }
           : prev,
       );
       // Rotated by another isolate while this one failed: its token stands.
@@ -593,6 +623,15 @@ export class State {
   }
   /** The person's own key or plan, the one in use first, the other when that one fails. */
   async ownApiKey(id: string, provider: AssistantProvider, ways?: OwnWays) {
+    const k = await this.ownWay(id, provider, ways);
+    return k && 'key' in k ? k : null;
+  }
+  /** `ownApiKey`, or `signin` when they are signed in to a plan whose sign-in gives no token now. */
+  private async ownWay(
+    id: string,
+    provider: AssistantProvider,
+    ways?: OwnWays,
+  ): Promise<{ key: string; plan: boolean } | { signin: SigninLapse } | null> {
     const allowed = ways ? (ways[provider] ?? []) : null;
     if (allowed && !allowed.length) return null;
     const use = await this.ownUse(id, provider);
@@ -608,9 +647,17 @@ export class State {
     const may = (w: AssistantOwnWay) => !allowed || allowed.includes(w);
     const tryKey = async () => (may('key') ? key() : null);
     const tryPlan = async () => (may('plan') ? plan() : null);
-    return use === 'key'
-      ? ((await tryKey()) ?? (await tryPlan()))
-      : ((await tryPlan()) ?? (await tryKey()));
+    const k =
+      use === 'key'
+        ? ((await tryKey()) ?? (await tryPlan()))
+        : ((await tryPlan()) ?? (await tryKey()));
+    if (k || !may('plan')) return k;
+    // Nothing to run on. A plan still kept here is one whose refresh just failed: say which way.
+    // Read from the store: another request may have run the refresh and kept why it failed.
+    const kept = await this.ownPlan(id, provider);
+    if (!kept) return null;
+    const doc = await this.docs.readStored<KeyDoc>(id, kept.name);
+    return { signin: doc?.test?.ended ? 'ended' : 'failed' };
   }
   /** USD a month on the person's own keys. */
   async ownCap(id: string) {
@@ -813,17 +860,24 @@ export class State {
       ids.map((p) =>
         payer === 'app'
           ? this.appApiKey(p).then((k) => (k ? { key: k.key, plan: false } : null))
-          : this.ownApiKey(id, p, ways),
+          : this.ownWay(id, p, ways),
       ),
     );
     const keys: Partial<Record<AssistantProvider, string>> = {};
     const plans: Partial<Record<AssistantProvider, boolean>> = {};
+    // Plan sign-ins that give no token now.
+    const signins: Partial<Record<AssistantProvider, SigninLapse>> = {};
     ids.forEach((p, i) => {
       const k = found[i];
-      if (k) keys[p] = k.key;
-      if (k?.plan) plans[p] = true;
+      if (!k) return;
+      if ('signin' in k) {
+        signins[p] = k.signin;
+        return;
+      }
+      keys[p] = k.key;
+      if (k.plan) plans[p] = true;
     });
-    return { keys, plans };
+    return { keys, plans, signins };
   }
 
   /** USD of this month's own spend that counts toward the person's own cap (`ownCapUsed`). */
@@ -833,11 +887,7 @@ export class State {
   }
 
   /** Who pays the person's next answer on `provider`'s model, or why nobody can. */
-  async paying(
-    id: string,
-    provider: AssistantProvider,
-    rules: PayingRules = {},
-  ): Promise<{ paying: Paying | null; wait: AssistantWait | null }> {
+  async paying(id: string, provider: AssistantProvider, rules: PayingRules = {}): Promise<Payer> {
     return this.pickPayer(await this.payerReads(id, rules.ways), provider, rules);
   }
 
@@ -861,11 +911,7 @@ export class State {
   }
 
   /** Who pays on `provider`'s model, from reads `payerReads` made (`paying` in one step). */
-  pickPayer(
-    reads: PayerReads,
-    provider: AssistantProvider,
-    rules: PayingRules = {},
-  ): { paying: Paying | null; wait: AssistantWait | null } {
+  pickPayer(reads: PayerReads, provider: AssistantProvider, rules: PayingRules = {}): Payer {
     const { person, appKeys, ownKeys, spend, ownCap, budget } = reads;
     const app = appKeys.keys[provider];
     const own = ownKeys.keys[provider];
@@ -903,15 +949,36 @@ export class State {
       const s = sources[p];
       if (s && s.left > 0) return { paying: s, wait: null };
     }
-    if (!sources.app && !sources.own) return { paying: null, wait: 'not_connected' };
+    if (!sources.app && !sources.own) {
+      const signin = rules.only === 'app' ? undefined : ownKeys.signins[provider];
+      return { paying: null, wait: 'not_connected', ...(signin ? { signin } : {}) };
+    }
     // Both at their caps, or only one set and at its cap: name the one the person pays with first.
     const capped = sources[first] ? first : first === 'own' ? 'app' : 'own';
     return { paying: null, wait: capped === 'own' ? 'own_cap' : 'app_cap' };
   }
 }
 
-export function waitText(wait: AssistantWait, provider: AssistantProvider, canRequest = false) {
+/** A plan's name, as its sign-in is called (`ChatGPT`, `Grok`), else the provider's. */
+const planName = (provider: AssistantProvider) => {
+  const via = PROVIDERS[provider].signin;
+  return via === 'chatgpt' ? 'ChatGPT' : via === 'grok' ? 'Grok' : PROVIDERS[provider].label;
+};
+
+/** What to do about a plan sign-in that gives no token now, or that the provider refused. */
+export const signinText = (lapse: SigninLapse, provider: AssistantProvider) =>
+  lapse === 'ended'
+    ? `Your ${planName(provider)} sign-in has ended. Sign in again in Settings ▸ Model providers ▸ ${PROVIDERS[provider].label}.`
+    : `Your ${planName(provider)} sign-in could not be renewed just now. Try again in a minute. If it keeps failing, sign in again in Settings ▸ Model providers ▸ ${PROVIDERS[provider].label}.`;
+
+export function waitText(
+  wait: AssistantWait,
+  provider: AssistantProvider,
+  canRequest = false,
+  signin?: SigninLapse,
+) {
   const label = PROVIDERS[provider].label;
+  if (wait === 'not_connected' && signin) return signinText(signin, provider);
   if (wait === 'not_connected')
     return `No ${label} key is set: add one in Settings ▸ Model providers, or pick another model in Settings ▸ Models.`;
   if (wait === 'app_cap')
