@@ -91,6 +91,17 @@ export function fromNow(ts: number | null | undefined, now = Date.now()): string
 
 /** The top scopes (apps), in order; constructs inside one have a `parent`. */
 export const topScopes = (scopes: readonly Scope[]) => scopes.filter((s) => !s.parent);
+/** The top scopes under their headings (`Scope.group`), the ones with none first, as Access. */
+export function scopeGroups(scopes: readonly Scope[]): { title: string; scopes: Scope[] }[] {
+  const out = [{ title: 'Access', scopes: [] as Scope[] }];
+  for (const s of topScopes(scopes)) {
+    const title = s.group ?? 'Access';
+    const at = out.find((g) => g.title === title);
+    if (at) at.scopes.push(s);
+    else out.push({ title, scopes: [s] });
+  }
+  return out;
+}
 
 /** Grants with one scope's (and resource's) level set; the lowest level drops the grant. */
 export function withGrant(
@@ -105,6 +116,44 @@ export function withGrant(
   return level === levelsOf(scope)[0]?.id
     ? rest
     : [...rest, { scope: scope.id, level, ...(resource ? { resource } : {}) }];
+}
+
+/** One change to a person's access, and the change that puts it back. `setAccess` sets what it is
+ *  given and leaves the rest, so both name the level, the lowest one too: a grant left out would
+ *  stay as it is. */
+export function levelChange(
+  p: Person,
+  scope: Scope,
+  level: string,
+  resource?: string,
+): { to: Grant[]; back: Grant[] } {
+  const at = { scope: scope.id, ...(resource ? { resource } : {}) };
+  const own = p.grants.find(
+    (g) => g.scope === scope.id && (g.resource ?? '') === (resource ?? ''),
+  )?.level;
+  return {
+    to: [{ ...at, level }],
+    back: [{ ...at, level: own ?? levelsOf(scope)[0]?.id ?? 'none' }],
+  };
+}
+
+/** What a person holds on outside apps (`Scope.listed`): Disable takes it away, so Undo needs it. */
+export const listedGrants = (p: Person, scopes: readonly Scope[]) =>
+  p.grants.filter((g) => scopes.some((s) => s.listed && s.id === g.scope));
+
+/** Why this person's level on a scope cannot change here, or null. */
+export function levelFixed(person: Person, scope: Scope, on: boolean): string | null {
+  if (scope.unavailable) return scope.unavailable;
+  if (scope.listed) {
+    if (on && scope.locked?.includes(person.id))
+      return `Always keeps their access to ${scope.name}`;
+    if (on) return null;
+  } else if (person.role === 'admin') return 'Admins hold the top level everywhere';
+  return person.status === 'disabled'
+    ? 'Disabled: no access'
+    : person.status === 'expired'
+      ? 'Invite expired: resend it first'
+      : null;
 }
 
 /** Why a person's role or status cannot change (the last or built-in admin), or null. */
@@ -161,19 +210,12 @@ export function LevelPicker({
   onPick: (level: string) => void;
   disabled?: boolean;
 }) {
-  const fixed =
-    person.role === 'admin'
-      ? 'Admins hold the top level everywhere'
-      : person.status === 'disabled'
-        ? 'Disabled: no access'
-        : person.status === 'expired'
-          ? 'Invite expired: resend it first'
-          : null;
   const own = person.grants.some(
     (g) => g.scope === scope.id && (g.resource ?? '') === (resource ?? ''),
   );
   const parent = scope.parent ? scopes.find((s) => s.id === scope.parent) : undefined;
   const value = levelOf(person, scope, scopes, resource);
+  const fixed = levelFixed(person, scope, value !== levelsOf(scope)[0]?.id);
   return (
     <span
       title={fixed ?? undefined}
@@ -185,7 +227,8 @@ export function LevelPicker({
         size="sm"
         label={`${scope.name} for ${person.name || person.email}`}
         disabled={disabled || !!fixed}
-        value={value}
+        value={scope.unavailable ? null : value}
+        placeholder="Unknown"
         options={levelsOf(scope).map((l) => ({
           value: l.id,
           label: !own && parent && l.id === value ? `${l.label} (from ${parent.name})` : l.label,
@@ -198,7 +241,7 @@ export function LevelPicker({
 }
 
 export const levelText = (scope: Scope, p: Person, scopes: readonly Scope[], resource?: string) =>
-  levelLabel(scope, levelOf(p, scope, scopes, resource));
+  scope.unavailable ? 'Unknown' : levelLabel(scope, levelOf(p, scope, scopes, resource));
 
 /** A page's default view, parsed so every setting has its default. */
 export const peopleView = (name: string, config: Record<string, unknown>) =>

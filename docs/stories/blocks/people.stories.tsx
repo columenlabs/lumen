@@ -2,6 +2,7 @@ import type {
   AuditEvent,
   EmailCheck,
   EmailSettingsView,
+  Grant,
   PeopleView,
   Person,
   Scope,
@@ -19,6 +20,19 @@ const SCOPES: Scope[] = [
   { id: 'docs', name: 'Docs', icon: 'file-text', description: 'Shared documents' },
   { id: 'reports', name: 'Reports', icon: 'chart-line', description: 'Dashboards and exports' },
   { id: 'billing', name: 'Billing', icon: 'credit-card', description: 'Invoices and plans' },
+  ...[
+    { id: 'wiki', name: 'Wiki' },
+    { id: 'cameras', name: 'Cameras' },
+  ].map((s) => ({
+    ...s,
+    group: 'Outside this app',
+    listed: true,
+    locked: ['ada'],
+    levels: [
+      { id: 'none', label: 'Off', description: `Not on ${s.name}’s sign-in list` },
+      { id: 'on', label: 'On', description: `Can sign in to ${s.name}` },
+    ],
+  })),
 ];
 
 const person = (
@@ -37,13 +51,22 @@ const person = (
 });
 
 const PEOPLE: Person[] = [
-  person('ada', 'Ada Park', { role: 'admin', status: 'active', grants: [], invitedBy: null }),
+  person('ada', 'Ada Park', {
+    role: 'admin',
+    status: 'active',
+    grants: [
+      { scope: 'wiki', level: 'on' },
+      { scope: 'cameras', level: 'on' },
+    ],
+    invitedBy: null,
+  }),
   person('sam', 'Sam Ortiz', {
     role: 'member',
     status: 'active',
     grants: [
       { scope: 'docs', level: 'edit' },
       { scope: 'reports', level: 'view' },
+      { scope: 'wiki', level: 'on' },
     ],
   }),
   person('lee', 'Lee Chen', {
@@ -204,7 +227,16 @@ function mockAdapter(opts: { mail: boolean; solo?: boolean }): PeopleAdapter {
       return { results };
     },
     update: async (id, change) => ({ person: patch(id, change) }),
-    setAccess: async (id, grants) => ({ person: patch(id, { grants }) }),
+    // Sets the levels it is given and leaves the rest, as the server does.
+    setAccess: async (id, grants) => {
+      const same = (a: Grant, b: Grant) => a.scope === b.scope && a.resource === b.resource;
+      const kept = (people.find((p) => p.id === id)?.grants ?? []).filter(
+        (g) => !grants.some((n) => same(n, g)),
+      );
+      return {
+        person: patch(id, { grants: [...kept, ...grants.filter((g) => g.level !== 'none')] }),
+      };
+    },
     resend: async (id) => {
       const p = patch(id, { status: 'invited', expiresAt: Date.now() + 7 * DAY });
       return {

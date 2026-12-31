@@ -36,6 +36,8 @@ import {
   type PeopleFrame,
   STATUS_LABEL,
   fromNow,
+  levelChange,
+  levelText,
   peopleView,
   statusTone,
   topScopes,
@@ -43,7 +45,6 @@ import {
   usePeopleQuery,
   useVisitView,
   when,
-  withGrant,
 } from './shared';
 
 const INVITES_VIEW = peopleView('Invites', {
@@ -248,6 +249,11 @@ export function PermissionsSection({ frame }: { frame: PeopleFrame }) {
     const low = levelsOf(scope)[0]?.id;
     const out: Holding[] = [];
     for (const p of view.people) {
+      if (scope.listed) {
+        if (levelOf(p, scope, view.scopes) !== low)
+          out.push({ key: p.id, person: p, from: 'Sign-in list' });
+        continue;
+      }
       const from =
         p.status === 'disabled'
           ? 'Disabled'
@@ -294,7 +300,7 @@ export function PermissionsSection({ frame }: { frame: PeopleFrame }) {
         key: 'level',
         label: 'Level',
         icon: ShieldCheckIcon,
-        value: (r) => levelLabel(scope, levelOf(r.person, scope, view.scopes, r.resource)),
+        value: (r) => levelText(scope, r.person, view.scopes, r.resource),
         render: (r) => (
           <LevelPicker
             person={r.person}
@@ -302,11 +308,11 @@ export function PermissionsSection({ frame }: { frame: PeopleFrame }) {
             scopes={view.scopes}
             resource={r.resource}
             onPick={(l) => {
-              const before = r.person.grants;
+              const { to, back } = levelChange(r.person, scope, l, r.resource);
               void act(
-                () => adapter.setAccess(r.person.id, withGrant(before, scope, l, r.resource)),
+                () => adapter.setAccess(r.person.id, to),
                 `${scope.name}: ${levelLabel(scope, l)} for ${r.person.name || r.person.email}`,
-                () => adapter.setAccess(r.person.id, before),
+                () => adapter.setAccess(r.person.id, back),
               );
             }}
           />
@@ -341,7 +347,7 @@ export function PermissionsSection({ frame }: { frame: PeopleFrame }) {
           options={view.scopes.map((s) => ({
             value: s.id,
             label: s.name,
-            group: s.parent ? 'Inside an app' : 'Apps',
+            group: s.parent ? 'Inside an app' : (s.group ?? 'Apps'),
             detail: s.parent ? view.scopes.find((x) => x.id === s.parent)?.name : undefined,
           }))}
           onChange={setScopeId}
@@ -357,7 +363,9 @@ export function PermissionsSection({ frame }: { frame: PeopleFrame }) {
           <p className="p-6 text-center text-muted-foreground text-sm">
             {scope.parent
               ? `No one holds a grant on a ${(scope.resourceLabel ?? 'resource').toLowerCase()} yet.`
-              : 'No one has access yet.'}
+              : scope.unavailable
+                ? `${scope.unavailable}.`
+                : 'No one has access yet.'}
           </p>
         )
       }
