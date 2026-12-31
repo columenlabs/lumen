@@ -31,6 +31,15 @@ export interface Scope {
   description?: string;
   /** Lowest first. Left out: `DEFAULT_LEVELS`. */
   levels?: readonly LevelDef[];
+  /** The heading its row sits under in a person's drawer and the invite; `Access` when left out. */
+  group?: string;
+  /** An app outside this one with a sign-in list of its own: only being on that list counts. The
+   *  admin role gives nothing here, and a disabled person shows what the list says. */
+  listed?: boolean;
+  /** People (ids) who can't be turned off here. */
+  locked?: readonly string[];
+  /** Why who holds it could not be read; the screens say so instead of a level. */
+  unavailable?: string;
   /** A construct inside another scope (an app's folders): grants name one of its resources. */
   parent?: string;
   /** What one resource is called ("Collection"). */
@@ -230,6 +239,7 @@ export function levelOf(
 ): string {
   const levels = levelsOf(scope);
   const low = levels[0]?.id ?? 'none';
+  if (scope.listed) return person.grants.find((g) => g.scope === scope.id)?.level ?? low;
   if (person.status === 'disabled' || person.status === 'expired') return low;
   if (person.role === 'admin') return levels[levels.length - 1]?.id ?? low;
   const own = person.grants.find(

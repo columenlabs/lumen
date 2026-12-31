@@ -33,6 +33,7 @@ import { LumenPageState } from '../lumen-page-state';
 import { LumenSelector } from '../lumen-selector';
 import { useLumenLoad } from '../lumen-source';
 import { type LumenTab, LumenTabs } from '../lumen-tabs';
+import { lumenToast } from '../lumen-toast';
 import { NoteLine } from '../note-line';
 import type { Crumb } from '../page';
 import { Tile, TileRow } from '../tile';
@@ -55,6 +56,10 @@ import {
   type PeopleFrame,
   STATUS_LABEL,
   fromNow,
+  levelChange,
+  levelFixed,
+  levelText,
+  listedGrants,
   peopleView,
   scopeKey,
   statusTone,
@@ -64,7 +69,6 @@ import {
   usePeopleQuery,
   useVisitView,
   when,
-  withGrant,
 } from './shared';
 
 export type PeopleSection = 'people' | 'invites' | 'permissions' | 'audit';
@@ -219,11 +223,11 @@ function PeopleList({
   const open = people.find((p) => p.id === openId) ?? null;
 
   const setLevel = (p: Person, s: Scope, level: string) => {
-    const before = p.grants;
+    const { to, back } = levelChange(p, s, level);
     void act(
-      () => adapter.setAccess(p.id, withGrant(before, s, level)),
+      () => adapter.setAccess(p.id, to),
       `${s.name}: ${levelLabel(s, level)} for ${p.name || p.email}`,
-      () => adapter.setAccess(p.id, before),
+      () => adapter.setAccess(p.id, back),
     );
   };
 
@@ -271,7 +275,7 @@ function PeopleList({
         key: scopeKey(s),
         label: s.name,
         icon: AppWindowIcon,
-        value: (p) => levelLabel(s, levelOf(p, s, view.scopes)),
+        value: (p) => levelText(s, p, view.scopes),
         render: (p) => (
           <LevelPicker
             person={p}
@@ -413,7 +417,7 @@ function BulkBar({
     return {};
   };
 
-  const levelOptions = topScopes(view.scopes).flatMap((s) =>
+  const levelOptions = topScopes(view.scopes.filter((s) => !s.unavailable)).flatMap((s) =>
     levelsOf(s).map((l) => ({
       value: `${s.id}\u0001${l.id}`,
       label: l.label,
@@ -425,17 +429,27 @@ function BulkBar({
     const [sid, level] = pick.split('\u0001');
     const s = view.scopes.find((x) => x.id === sid);
     if (!s || !level) return;
-    const members = chosen.filter((p) => p.role !== 'admin');
-    const before = new Map(members.map((p) => [p.id, p.grants]));
+    const low = levelsOf(s)[0]?.id;
+    // Outside apps: only the people whose place on the list this can and would change.
+    const members = chosen.filter((p) => {
+      if (!s.listed) return p.role !== 'admin';
+      const now = levelOf(p, s, view.scopes);
+      return now !== level && !levelFixed(p, s, now !== low);
+    });
+    const changes = members.map((p) => ({ id: p.id, ...levelChange(p, s, level) }));
+    if (!changes.length) {
+      lumenToast.info(`${s.name}: no one ticked needs this change`);
+      return;
+    }
     onClear();
     void act(
       async () => {
-        for (const p of members) await adapter.setAccess(p.id, withGrant(p.grants, s, level));
+        for (const c of changes) await adapter.setAccess(c.id, c.to);
         return undefined;
       },
       `${s.name}: ${levelLabel(s, level)} for ${many(members.length)}`,
       async () => {
-        for (const [id, g] of before) await adapter.setAccess(id, g);
+        for (const c of changes) await adapter.setAccess(c.id, c.back);
       },
     );
   };
@@ -454,7 +468,13 @@ function BulkBar({
     void act(
       () => each({ op: 'status', status: 'disabled' }, list),
       `${many(list.length)} disabled`,
-      () => each({ op: 'status', status: 'active' }, list),
+      async () => {
+        await each({ op: 'status', status: 'active' }, list);
+        for (const p of list) {
+          const had = listedGrants(p, view.scopes);
+          if (had.length) await adapter.setAccess(p.id, had);
+        }
+      },
     );
   };
 

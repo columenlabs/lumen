@@ -22,7 +22,7 @@ import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 import type { PeopleAdapter } from './client';
-import { topScopes, usePeopleAction, when, withGrant } from './shared';
+import { scopeGroups, usePeopleAction, when, withGrant } from './shared';
 
 const DAYS = [1, 3, 7, 14, 30];
 const MAX = 50;
@@ -69,6 +69,12 @@ export function InviteDrawer({
   if (emails.length > MAX)
     issues.push({ where: 'Emails', message: `At most ${MAX} at once`, target: `${ids}-emails` });
 
+  // An admin holds every scope of the app already; an outside app still has to be picked.
+  const isListed = (id: string) => view.scopes.some((s) => s.id === id && s.listed);
+  const groups = scopeGroups(view.scopes)
+    .map((g) => ({ ...g, scopes: g.scopes.filter((s) => role === 'member' || s.listed) }))
+    .filter((g, i) => i === 0 || g.scopes.length);
+
   const reset = () => {
     setText('');
     setRole('member');
@@ -88,7 +94,7 @@ export function InviteDrawer({
         adapter.invite({
           emails,
           role,
-          grants: role === 'admin' ? [] : grants,
+          grants: role === 'admin' ? grants.filter((g) => isListed(g.scope)) : grants,
           days,
           note: note.trim() || undefined,
         }),
@@ -196,29 +202,31 @@ export function InviteDrawer({
               )}
             </div>
           </DrawerSection>
-          <DrawerSection title="Access" defaultOpen>
-            <ul className="flex flex-col gap-2 text-sm">
-              <li className="flex items-center justify-between gap-3">
-                <InfoLabel info="Admins hold the top level everywhere and manage People.">
-                  Role
-                </InfoLabel>
-                <LumenSelector<Role>
-                  trigger="chip"
-                  size="sm"
-                  label="Role"
-                  value={role}
-                  options={[
-                    { value: 'member', label: 'Member' },
-                    { value: 'admin', label: 'Admin' },
-                  ]}
-                  onChange={setRole}
-                />
-              </li>
-              {role === 'member' &&
-                topScopes(view.scopes).map((s) => {
+          {groups.map((g, i) => (
+            <DrawerSection key={g.title} title={g.title} defaultOpen>
+              <ul className="flex flex-col gap-2 text-sm">
+                {i === 0 && (
+                  <li className="flex items-center justify-between gap-3">
+                    <InfoLabel info="Admins hold the top level everywhere and manage People.">
+                      Role
+                    </InfoLabel>
+                    <LumenSelector<Role>
+                      trigger="chip"
+                      size="sm"
+                      label="Role"
+                      value={role}
+                      options={[
+                        { value: 'member', label: 'Member' },
+                        { value: 'admin', label: 'Admin' },
+                      ]}
+                      onChange={setRole}
+                    />
+                  </li>
+                )}
+                {g.scopes.map((s) => {
                   const levels = levelsOf(s);
                   const value =
-                    grants.find((g) => g.scope === s.id && !g.resource)?.level ?? levels[0]?.id;
+                    grants.find((x) => x.scope === s.id && !x.resource)?.level ?? levels[0]?.id;
                   return (
                     <li key={s.id} className="flex items-center justify-between gap-3">
                       {s.name}
@@ -226,19 +234,22 @@ export function InviteDrawer({
                         trigger="chip"
                         size="sm"
                         label={s.name}
-                        value={value}
+                        disabled={!!s.unavailable}
+                        value={s.unavailable ? null : value}
+                        placeholder="Unknown"
                         options={levels.map((l) => ({
                           value: l.id,
                           label: l.label,
                           description: l.description,
                         }))}
-                        onChange={(l) => setGrants((g) => withGrant(g, s, l))}
+                        onChange={(l) => setGrants((all) => withGrant(all, s, l))}
                       />
                     </li>
                   );
                 })}
-            </ul>
-          </DrawerSection>
+              </ul>
+            </DrawerSection>
+          ))}
           <DrawerSection title="Link and note" defaultOpen>
             <div className="flex flex-col gap-3 text-sm">
               <div className="flex items-center justify-between gap-3">

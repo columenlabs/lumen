@@ -33,6 +33,7 @@ import {
   testResend,
 } from './email';
 import { type InviteTemplate, type Mailer, inviteTemplate } from './mailer';
+import { type OutsideApps, outsideApps } from './outside';
 import type { Actor, InviteOutcome, PeopleService, Result } from './service';
 
 type Awaitable<T> = T | Promise<T>;
@@ -80,6 +81,8 @@ export interface PeopleRoutesOptions {
   /** Email through a Resend-style API, set in the app's settings (`/email` routes); also the
    *  invites' mailer when `mailer` is left out. */
   email?: EmailOptions;
+  /** Apps outside this one that keep their own sign-in list, turned on or off per person here. */
+  outside?: OutsideApps;
   /** Keeps an outside sign-in provider's allow list in step; run after every change to who may sign in. */
   sync?: {
     run: (req: Request, by: string) => Promise<SyncStatus>;
@@ -118,6 +121,7 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
   const fixed = (o.fixedAdmins ?? []).map((e) => e.toLowerCase());
   const template = o.template ?? inviteTemplate;
   const email = o.email;
+  const outside = outsideApps(o.outside);
   const mailerFor = async (req: Request) =>
     o.mailer
       ? await o.mailer(req)
@@ -128,14 +132,18 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
     o.mailFrom ? await o.mailFrom(req) : email ? (await storedMailer(email, req))?.from : undefined;
 
   /** What the person gets, in words, for the email. */
-  const accessText = (p: Person) =>
-    p.role === 'admin'
+  const accessText = (p: Person, also: readonly Grant[] = []) => [
+    ...(p.role === 'admin'
       ? ['Admin on everything']
       : o.scopes
           .filter((s) => !s.parent)
           .map((s) => ({ s, l: levelOf(p, s, o.scopes) }))
           .filter(({ s, l }) => l !== (s.levels?.[0]?.id ?? 'none'))
-          .map(({ s, l }) => `${s.name} (${levelLabel(s, l)})`);
+          .map(({ s, l }) => `${s.name} (${levelLabel(s, l)})`)),
+    ...outside.scopes
+      .filter((s) => also.some((g) => g.scope === s.id && outside.isOn(g)))
+      .map((s) => s.name),
+  ];
 
   /** The link, and the email when a mailer is set up; a failed send never undoes the invite. */
   const deliver = async (
@@ -143,6 +151,7 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
     by: string,
     r: InviteOutcome,
     note?: string,
+    also?: readonly Grant[],
   ): Promise<InviteResult> => {
     const { token, ...rest } = r;
     if (!r.ok || !token || !r.person) return rest;
@@ -154,7 +163,7 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
       appName: o.appName,
       inviter: by,
       url: link,
-      access: accessText(r.person),
+      access: accessText(r.person, also),
       expiresAt: r.person.expiresAt,
       note: note?.trim().slice(0, 500) || undefined,
     });
@@ -167,6 +176,10 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
     return { ...rest, link, mail };
   };
 
+  /** An invite sent again: the email names the outside apps they are on now. */
+  const deliverAgain = async (req: Request, by: string, r: InviteOutcome) =>
+    deliver(req, by, r, undefined, r.person ? await outside.of(req, r.person) : []);
+
   const sync = async (req: Request, by: string) => {
     if (!o.sync) return null;
     try {
@@ -174,6 +187,68 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
     } catch {
       return { configured: true, ok: false, detail: 'Sign-in sync failed', at: Date.now() };
     }
+  };
+
+  /** A change's outcome with what an outside app refused, told the way a failed sync is. */
+  const withFailed = (access: SyncStatus | null, failed: readonly string[]): SyncStatus | null =>
+    failed.length
+      ? {
+          configured: true,
+          ok: false,
+          detail: [access && !access.ok ? access.detail : '', ...failed].filter(Boolean).join(' '),
+          at: Date.now(),
+        }
+      : access;
+
+  /** One person's access: the app's own scopes through the service, outside apps on their lists. */
+  const setAccess = async (
+    req: Request,
+    people: PeopleApi,
+    via: Actor,
+    id: string,
+    grants: Grant[],
+  ): Promise<Result<Person>> => {
+    const { own, out: apps } = outside.split(grants);
+    if (!apps.length) return people.setAccess(via, id, own);
+    const who = normEmail(id);
+    const p = (await people.list()).find((x) => x.id === who);
+    if (!p) return { ok: false, error: 'No such person.' };
+    const entry = { kind: 'access' as const, op: 'access', target: p.id };
+    const bad =
+      outside.check(p.id, apps) ??
+      (apps.some(outside.isOn) && (p.status === 'disabled' || p.status === 'expired')
+        ? `${p.email} is ${p.status === 'disabled' ? 'disabled' : 'past their invite'}: let them in first.`
+        : null);
+    if (bad) {
+      await people.log(via, { ...entry, detail: 'Access', refused: bad });
+      return { ok: false, error: bad };
+    }
+    if (own.length) {
+      const r = await people.setAccess(via, p.id, own);
+      if (!r.ok) return r;
+    }
+    const { done, failed } = await outside.apply(req, [p.id], apps);
+    if (done.length) await people.log(via, { ...entry, detail: done.join(' · ') });
+    if (failed.length) {
+      const error = failed.join(' ');
+      await people.log(via, { ...entry, detail: 'Access', refused: error });
+      return { ok: false, error };
+    }
+    return { ok: true, value: p };
+  };
+
+  /** Off every outside app, before a person is removed or their invite taken back: once they are
+   *  out of People, nothing here would show that they can still get in. */
+  const clearOutside = async (req: Request, id: string): Promise<Result<null>> => {
+    const why = outside.scopes.length ? await outside.clear(req, id) : null;
+    return why ? { ok: false, error: `${why} Nothing was removed.` } : { ok: true, value: null };
+  };
+
+  /** Disable takes them off outside apps too; what could not be done is told, not undone. */
+  const disabled = async (req: Request, id: string, status: unknown): Promise<string[]> => {
+    if (status !== 'disabled' || !outside.scopes.length) return [];
+    const why = await outside.clear(req, normEmail(id) ?? id);
+    return why ? [why] : [];
   };
 
   const out = <T>(r: Result<T>, extra: Record<string, unknown> = {}) =>
@@ -209,7 +284,7 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
           invitedBy: p.invitedBy,
           status: p.status,
           expiresAt: p.expiresAt,
-          access: accessText(p),
+          access: accessText(p, await outside.of(req, p)),
           signedInAs: actor.email,
           appName: o.appName,
         };
@@ -231,10 +306,11 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
         mailerFor(req),
         o.sync?.status(req) ?? null,
       ]);
+      const joined = await outside.join(req, list);
       const view: PeopleView = {
         me: { id: actor.email, email: actor.email, admin: true },
-        people: list,
-        scopes: [...o.scopes],
+        people: joined.people,
+        scopes: [...o.scopes, ...joined.scopes],
         inviteDays: o.inviteDays ?? 7,
         mail: { configured: !!mailer, ...(from ? { from } : {}) },
         sync: status,
@@ -270,18 +346,38 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
 
     if (m === 'POST' && parts[0] === 'invites' && parts.length === 1) {
       const b = (await body(req)) as Partial<InviteInput>;
+      const { own, out: apps } = outside.split(grantsIn(b.grants));
+      const picked = apps.filter(outside.isOn);
+      const bad = outside.check(null, apps);
+      if (bad) return fail(bad);
       const r = await people.invite(via, {
         emails: Array.isArray(b.emails) ? b.emails.map(String) : [],
         name: typeof b.name === 'string' ? b.name : undefined,
         role: b.role === 'admin' ? 'admin' : 'member',
-        grants: grantsIn(b.grants),
+        grants: own,
         days: typeof b.days === 'number' ? b.days : undefined,
       });
       if (!r.ok) return fail(r.error);
       const note = typeof b.note === 'string' ? b.note : undefined;
-      const results = await Promise.all(r.value.map((x) => deliver(req, actor.email, x, note)));
-      const access = results.some((x) => x.ok) ? await sync(req, actor.email) : null;
-      return json({ results, access }, 201);
+      // The lists first, so the email never names an app that is still closed.
+      const invited = r.value.filter((x) => x.ok).map((x) => x.email);
+      const { done, applied, failed } = invited.length
+        ? await outside.apply(req, invited, picked)
+        : { done: [], applied: [], failed: [] };
+      for (const target of invited)
+        if (done.length || failed.length)
+          await people.log(via, {
+            kind: 'access',
+            op: 'access',
+            target,
+            detail: done.join(' · ') || 'Access',
+            ...(failed.length ? { refused: failed.join(' ') } : {}),
+          });
+      const results = await Promise.all(
+        r.value.map((x) => deliver(req, actor.email, x, note, applied)),
+      );
+      const access = invited.length ? await sync(req, actor.email) : null;
+      return json({ results, access: withFailed(access, failed) }, 201);
     }
 
     if (m === 'POST' && parts[0] === 'bulk' && parts.length === 1) {
@@ -290,16 +386,21 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
       const op = b.op as BulkOp | undefined;
       if (!op || typeof op !== 'object') return fail('Pick what to do.');
       const res: BulkResult = { done: [], failed: [] };
+      const kept: string[] = [];
       for (const id of ids) {
         let r: Result<unknown>;
-        if (op.op === 'access') r = await people.setAccess(via, id, grantsIn(op.grants));
+        if (op.op === 'access') r = await setAccess(req, people, via, id, grantsIn(op.grants));
         else if (op.op === 'role') r = await people.update(via, id, { role: op.role });
-        else if (op.op === 'status') r = await people.update(via, id, { status: op.status });
-        else if (op.op === 'resend') {
+        else if (op.op === 'status') {
+          r = await people.update(via, id, { status: op.status });
+          if (r.ok) kept.push(...(await disabled(req, id, op.status)));
+        } else if (op.op === 'resend') {
           const x = await people.resend(via, id);
-          r = x.ok ? { ok: true, value: await deliver(req, actor.email, x.value) } : x;
+          r = x.ok ? { ok: true, value: await deliverAgain(req, actor.email, x.value) } : x;
         } else if (op.op === 'remove') {
-          const pre = await people.removable(via, id);
+          const may = await people.removable(via, id);
+          const gone = may.ok ? await clearOutside(req, may.value.id) : null;
+          const pre: Result<Person> = gone && !gone.ok ? gone : may;
           let cleaned = true;
           if (pre.ok)
             await o.onRemove?.(pre.value, req).catch(() => {
@@ -318,7 +419,7 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
         else res.failed.push({ id, error: r.error });
       }
       const access = op.op === 'access' || op.op === 'role' ? null : await sync(req, actor.email);
-      return json({ ...res, access });
+      return json({ ...res, access: withFailed(access, kept) });
     }
 
     if (parts[0] === 'email' && email) {
@@ -382,22 +483,28 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
         ...(b.status !== undefined ? { status: b.status as 'active' | 'disabled' } : {}),
       });
       const access = r.ok && b.status !== undefined ? await sync(req, actor.email) : null;
-      return r.ok ? json({ person: r.value, access }) : fail(r.error);
+      const kept = r.ok ? await disabled(req, id, b.status) : [];
+      return r.ok ? json({ person: r.value, access: withFailed(access, kept) }) : fail(r.error);
     }
 
     if (m === 'PUT' && parts[1] === 'access' && parts.length === 2) {
-      const r = await people.setAccess(via, id, grantsIn((await body(req)).grants));
+      const r = await setAccess(req, people, via, id, grantsIn((await body(req)).grants));
       return r.ok ? json({ person: r.value }) : fail(r.error);
     }
 
     if (m === 'POST' && parts[1] === 'resend' && parts.length === 2) {
       const r = await people.resend(via, id);
       if (!r.ok) return fail(r.error);
-      const result = await deliver(req, actor.email, r.value);
+      const result = await deliverAgain(req, actor.email, r.value);
       return json({ result, access: await sync(req, actor.email) });
     }
 
     if (m === 'POST' && parts[1] === 'revoke' && parts.length === 2) {
+      const p = (await people.list()).find((x) => x.id === normEmail(id));
+      if (p?.status === 'invited' || p?.status === 'expired') {
+        const gone = await clearOutside(req, p.id);
+        if (!gone.ok) return fail(gone.error, 502);
+      }
       const r = await people.revoke(via, id);
       return r.ok ? json({ ok: true, access: await sync(req, actor.email) }) : fail(r.error);
     }
@@ -407,6 +514,7 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
       if (!r.ok) return fail(r.error);
       const steps = [
         ...((await o.removeSteps?.(r.value, req)) ?? []),
+        ...outside.scopes.map((s) => ({ label: s.name, outcome: 'Taken off its sign-in list' })),
         ...(o.sync ? [{ label: 'Sign-in provider', outcome: 'removed' }] : []),
         { label: 'People and access', outcome: 'removed' },
       ];
@@ -421,6 +529,8 @@ export function peopleRoutes(o: PeopleRoutesOptions): (req: Request) => Promise<
         const r = await people.remove(via, id);
         return fail(r.ok ? 'Refused.' : r.error);
       }
+      const gone = await clearOutside(req, pre.value.id);
+      if (!gone.ok) return fail(gone.error, 502);
       try {
         await o.onRemove?.(pre.value, req);
       } catch {

@@ -23,6 +23,7 @@ export {
   type MailMessage,
   type Mailer,
 } from './mailer';
+export type { OutsideApps } from './outside';
 export { type PeopleApi, type PeopleRoutesOptions, peopleRoutes } from './routes';
 export {
   atLeast,

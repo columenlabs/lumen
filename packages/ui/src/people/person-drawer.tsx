@@ -4,6 +4,7 @@ import {
   type Person,
   type RemovePlan,
   type Role,
+  type Scope,
   levelLabel,
   levelOf,
   levelsOf,
@@ -38,11 +39,12 @@ import {
   STATUS_LABEL,
   adminGuard,
   fromNow,
+  levelChange,
+  listedGrants,
+  scopeGroups,
   syncText,
-  topScopes,
   usePeopleAction,
   when,
-  withGrant,
 } from './shared';
 
 const ROLES: { value: Role; label: string; description: string }[] = [
@@ -71,12 +73,11 @@ export function PersonDrawer({
     if (!p) return;
     const scope = view.scopes.find((s) => s.id === scopeId);
     if (!scope) return;
-    const before = p.grants;
-    const next = withGrant(before, scope, level, resource);
+    const { to, back } = levelChange(p, scope, level, resource);
     void act(
-      () => adapter.setAccess(p.id, next),
+      () => adapter.setAccess(p.id, to),
       `${scope.name}: ${levelLabel(scope, level)} for ${who}`,
-      () => adapter.setAccess(p.id, before),
+      () => adapter.setAccess(p.id, back),
     );
   };
 
@@ -114,7 +115,17 @@ export function PersonDrawer({
     >
       {p && (
         <>
-          <AccessSection adapter={adapter} view={view} person={p} onLevel={setLevel} />
+          {scopeGroups(view.scopes).map((g) => (
+            <AccessSection
+              key={g.title}
+              title={g.title}
+              tops={g.scopes}
+              adapter={adapter}
+              view={view}
+              person={p}
+              onLevel={setLevel}
+            />
+          ))}
           <DrawerSection icon={ShieldCheckIcon} title="Role" defaultOpen>
             <div className="flex items-center justify-between gap-3 py-1 text-sm">
               <InfoLabel info="Admins hold the top level on every scope and manage People. One active admin is always kept.">
@@ -161,7 +172,13 @@ export function PersonDrawer({
             />
           </DrawerSection>
           {adapter.audit && <ActivitySection adapter={adapter} person={p} />}
-          <DangerSection adapter={adapter} person={p} guard={guard} onGone={onClose} />
+          <DangerSection
+            adapter={adapter}
+            scopes={view.scopes}
+            person={p}
+            guard={guard}
+            onGone={onClose}
+          />
         </>
       )}
     </LumenDrawer>
@@ -170,23 +187,26 @@ export function PersonDrawer({
 
 /** Each app's level, then the person's grants on constructs inside it. */
 function AccessSection({
+  title,
+  tops,
   adapter,
   view,
   person: p,
   onLevel,
 }: {
+  title: string;
+  tops: Scope[];
   adapter: PeopleAdapter;
   view: PeopleView;
   person: Person;
   onLevel: (scope: string, level: string, resource?: string) => void;
 }) {
-  const tops = topScopes(view.scopes);
   const low = (id: string) => levelsOf(view.scopes.find((s) => s.id === id))[0]?.id;
   const open = tops.filter((s) => levelOf(p, s, view.scopes) !== low(s.id)).length;
   return (
     <DrawerSection
       icon={AppWindowIcon}
-      title="Access"
+      title={title}
       hint={`${open} of ${tops.length}`}
       defaultOpen
     >
@@ -324,11 +344,13 @@ function ActivitySection({ adapter, person }: { adapter: PeopleAdapter; person: 
 /** Disable or Enable, and Remove with what each part of the app does with their data first. */
 function DangerSection({
   adapter,
+  scopes,
   person: p,
   guard,
   onGone,
 }: {
   adapter: PeopleAdapter;
+  scopes: readonly Scope[];
   person: Person;
   guard: string | null;
   onGone: () => void;
@@ -364,10 +386,13 @@ function DangerSection({
                 void act(
                   () => adapter.update(p.id, { status }),
                   status === 'disabled' ? `${who} is disabled` : `${who} is enabled`,
-                  () =>
-                    adapter.update(p.id, {
+                  async () => {
+                    await adapter.update(p.id, {
                       status: p.status === 'disabled' ? 'disabled' : 'active',
-                    }),
+                    });
+                    const had = listedGrants(p, scopes);
+                    if (had.length) await adapter.setAccess(p.id, had);
+                  },
                 );
               }}
             >

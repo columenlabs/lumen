@@ -70,3 +70,34 @@ app.all('/api/people/*', (c) => routes(c.req.raw));
 ```
 
 Without a mailer every invite returns its link to copy by hand; a failed send never undoes an invite.
+
+`PUT /:id/access` sets the levels it is given and leaves the person's other grants alone. To take a level away, send the scope's lowest one; a grant left out stays as it is.
+
+## Apps outside this one
+
+Some apps are not part of this one but share its people: they sit behind an identity proxy or keep a member list of their own. `outside` puts them on the same screens, each as a scope with two levels, off then on:
+
+```ts
+peopleRoutes({
+  // …
+  outside: {
+    scopes: [
+      {
+        id: 'wiki',
+        name: 'Wiki',
+        group: 'Outside this app',                      // the heading its row sits under
+        levels: [{ id: 'none', label: 'Off' }, { id: 'on', label: 'On' }],
+        locked: ['owner@example.com'],                  // can never be turned off here
+      },
+    ],
+    held: async () => ({ wiki: await wikiEmails() }),   // or { wiki: { error: 'Why' } }
+    set: async (req, scope, emails, on) => null,        // or why it failed
+  },
+});
+```
+
+- The app's own list is the one truth. It is read each time People opens and never copied; one that can't be read shows Unknown, and the rest of People still works. Bound both calls with a timeout.
+- A role gives nothing here: an admin is on the list or is not.
+- An invite opens the outside apps picked in it before the email goes. Disable, Remove and Revoke take the person off every one; Enable does not put them back. If a list can't be changed, Remove and Revoke stop before anything is removed.
+- `set` should also end the person's sessions in that app when it takes them off, or they stay in until the session runs out.
+- An invite that runs out does not take them off: their row still says On.
