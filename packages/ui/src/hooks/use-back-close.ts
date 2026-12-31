@@ -32,7 +32,12 @@ export function useBackClose(open: boolean, close: () => void) {
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('popstate', onPop);
-      if (pushed && !popped && window.history.state?.[KEY] === id) window.history.back();
+      if (!pushed || popped) return;
+      // Checked a tick later: a link that closes the overlay has not written its page to the history
+      // yet (routers do that after the click), and a back sent before it would undo the link.
+      window.setTimeout(() => {
+        if (window.history.state?.[KEY] === id) window.history.back();
+      }, 0);
     };
   }, [phone, open]);
 }
